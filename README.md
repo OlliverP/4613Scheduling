@@ -40,9 +40,13 @@ A time nobody can make is never used. Someone in two subteams is not counted as 
 
 ## Excel layout
 
-Download the template from the **Import** tab. It needs Name, Subteam and day columns; Email and Leader are optional, with up to two leaders per subteam. Cells can say `3:30pm-6pm`, `3:30-6`, `after 4pm`, `all day`, or several times separated by commas. Blank means not free. A column headed with a date (day first, `21/12/2026`) replaces that weekday's column for that date.
+On the **Import** tab, choose a first date and how many weeks to cover, then download the sheet. It has a column for each date and already lists everyone on the Students tab.
 
-Use the **Students** tab to see, edit or remove people without a spreadsheet. The next import replaces the whole list, including those edits.
+Your own sheet works too. It needs Name, Subteam and date columns; Email and Leader are optional, with up to two leaders per subteam. Head each date column with a date, day first: `21/12/2026`, `Mon 21 Dec` or a real Excel date. Days of the week on their own are not accepted.
+
+Cells can say `3:30pm-6pm`, `3:30-6`, `after 4pm`, `all day`, or several times separated by commas. Blank means not free.
+
+Importing replaces the dates in the file and keeps other dates, so each week can be imported on its own. Anyone who is not in the file is removed. Use the **Students** tab to see, edit or remove people without a spreadsheet.
 
 Keep emails consistent between imports, or names if you do not use emails: that is how people are matched.
 
