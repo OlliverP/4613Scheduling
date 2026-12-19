@@ -2,7 +2,7 @@ const $app = document.getElementById('app');
 const ROLE = { captain: 'Captain', mentor: 'Mentor', leader: 'Subteam leader', member: 'Student' };
 const ROLE_HELP = {
   captain: 'Full access to everything.', mentor: 'Full access to everything.',
-  leader: 'Sets criteria, builds and publishes for one subteam, which they choose when they join.',
+  leader: 'Sets possible times, builds and publishes for one subteam, which they choose when they join.',
   member: 'Sees the published schedule for one subteam, which they choose when they join.',
 };
 let me, full, subteams = [];
@@ -54,7 +54,7 @@ function thisMonday() {
   return addDays(today.toISOString().slice(0, 10), i > 4 ? 7 - i : -i);
 }
 const teamName = (id) => subteams.find((s) => s.id === id)?.name ?? '';
-const names = (list) => list.map((p) => p.name).join(', ');
+const names = (list) => list.map((p) => p.name + (p.leader ? ' (leader)' : '')).join(', ');
 const options = (list, selected) => list.map(([value, label]) => h('option', { value, selected: value === selected }, label));
 const teamOptions = (selected) => options([['', 'Choose a subteam'], ...subteams.map((s) => [s.id, s.name])], selected ?? '');
 
@@ -106,11 +106,12 @@ for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => 
 let week = thisMonday();
 const tabs = () => [
   ...subteams.filter((s) => full || s.id === me.subteam),
-  ...(full ? [null, { id: 'week', name: 'Whole team' }, { id: 'roster', name: 'Availability' }, { id: 'access', name: 'Access' }] : []),
+  ...(full ? [null, { id: 'week', name: 'Whole team' }, { id: 'students', name: 'Students' }, { id: 'import', name: 'Import' }, { id: 'access', name: 'Access' }] : []),
 ];
 let routeNo = 0;
 async function route() {
   const n = ++routeNo;
+  document.querySelector('dialog')?.close();
   const list = tabs().filter(Boolean);
   const tab = list.find((t) => t.id === location.hash.slice(1)) ?? list[0];
   document.title = `${tab.name} | Team 4613 scheduler`;
@@ -123,7 +124,7 @@ async function route() {
     main);
   document.querySelector('nav [aria-current]').scrollIntoView({ block: 'nearest', inline: 'nearest' });
   try {
-    const page = { week: weekPage, roster: rosterPage, access: accessPage }[tab.id] ?? teamPage;
+    const page = { week: weekPage, students: studentsPage, import: importPage, access: accessPage }[tab.id] ?? teamPage;
     await page(main, tab, () => n === routeNo);
   } catch (e) {
     if (n === routeNo) main.replaceChildren(h('h1', {}, tab.name), h('p', { class: 'error' }, e.message), h('div', {}, h('button', { onclick: route }, 'Try again')));
@@ -136,8 +137,7 @@ const weekPicker = () => h('div', { class: 'row' },
 
 const sessionCard = (s, extra) => h('article', { class: 'session' },
   h('div', {}, extra, h('h3', {}, fmt(s.date, { weekday: 'long', day: 'numeric', month: 'long' })), h('div', { class: 'time' }, span(s))),
-  h('p', {}, h('strong', {}, 'Leader: '), s.leader.name),
-  h('p', {}, h('strong', {}, `Attending (${s.attending.length}): `), names(s.attending) || 'No students are free'),
+  h('p', {}, h('strong', {}, `Attending (${s.attending.length}): `), names(s.attending)),
   s.absent?.length ? h('p', { class: 'soft small' }, `Not free: ${names(s.absent)}`) : null);
 
 /* ---------- subteam tab ---------- */
@@ -166,8 +166,7 @@ async function teamPage(main, tab, current) {
 
   function grid() {
     const c = data.criteria;
-    const students = data.people.filter((p) => !p.isLeader).length;
-    const leader = data.people.find((p) => p.isLeader);
+    const everyone = data.people.length;
     const body = c.shifts.map((s, i) => {
       const commit = () => {
         const a = document.querySelector(`[data-key="s${i}"]`).value, b = document.querySelector(`[data-key="e${i}"]`).value;
@@ -186,24 +185,24 @@ async function teamPage(main, tab, current) {
           const on = s.dates.includes(d);
           const o = on && !pending && data.options.find((x) => x.shiftIndex === i && x.date === d);
           const picked = on && data.draft?.sessions.some((x) => x.date === d && x.start === s.start && x.end === s.end);
-          const away = o && leader && !o.leaderFree;
-          const inner = !on ? 'Not used' : picked ? [h('b', {}, o ? `${o.attending.length} of ${students}` : '…'), 'Scheduled']
-            : away ? 'Leader not free' : [h('b', {}, o ? `${o.attending.length} of ${students}` : '…'), 'free'];
+          const away = o && everyone > 0 && !o.attending.length;
+          const inner = !on ? 'Not used' : picked ? [h('b', {}, o ? `${o.attending.length} of ${everyone}` : '…'), 'Scheduled']
+            : away ? 'No one free' : [h('b', {}, o ? `${o.attending.length} of ${everyone}` : '…'), 'free'];
           return h('td', {}, h('button', {
             class: `cell${on ? ' on' : ''}${picked ? ' picked' : away ? ' away' : ''}`, 'aria-pressed': String(on), 'data-key': `c${i}${d}`,
-            'aria-label': `${shortDay(d)}, ${span(s)}: ${!on ? 'not used' : picked ? 'scheduled' : away ? 'acceptable, leader not free' : 'acceptable'}`,
+            'aria-label': `${shortDay(d)}, ${span(s)}: ${!on ? 'not used' : picked ? 'scheduled' : away ? 'possible, no one free' : `possible${o ? `, ${o.attending.length} of ${everyone} free` : ''}`}`,
             onclick: () => { s.dates = on ? s.dates.filter((x) => x !== d) : [...s.dates, d]; save(); },
           }, inner));
         }));
     });
     return h('section', { class: 'panel' },
-      h('div', { class: 'head' }, h('h2', {}, 'Criteria for the week'),
+      h('div', { class: 'head' }, h('h2', {}, 'Possible times'),
         h('div', { class: 'row' }, h('span', {}, 'Number of days'), h('div', { class: 'stepper' },
           h('button', { 'aria-label': 'Fewer days', 'data-key': 'less', disabled: c.days <= 1, onclick: () => { c.days--; save(); } }, '−'),
           h('output', {}, c.days),
           h('button', { 'aria-label': 'More days', 'data-key': 'more', disabled: c.days >= 7, onclick: () => { c.days++; save(); } }, '+')))),
-      data.copiedFrom && h('p', { class: 'soft small' }, `These criteria were carried over from the week of ${fmt(data.copiedFrom, { day: 'numeric', month: 'long' })}.`),
-      h('p', { class: 'soft' }, 'Set the acceptable shift times down the side, then select the days each one can run. Numbers show how many students are free for the whole shift.'),
+      data.copiedFrom && h('p', { class: 'soft small' }, `These times were carried over from the week of ${fmt(data.copiedFrom, { day: 'numeric', month: 'long' })}.`),
+      h('p', { class: 'soft' }, 'Set the possible shift times down the side, then select the days each one could run. Numbers show how many people are free for the whole shift. The schedule uses the times when the most people can come.'),
       h('div', { class: 'scroll' }, h('table', { class: 'grid' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Shift times'), data.dates.map((d) => h('th', { scope: 'col' }, fmt(d, { weekday: 'short' }), h('br'), fmt(d, { day: 'numeric', month: 'short' }))))), h('tbody', {}, body))),
       h('div', { class: 'head' },
@@ -213,16 +212,25 @@ async function teamPage(main, tab, current) {
 
   function result() {
     const { draft } = data;
-    if (!draft) return h('section', { class: 'panel' }, h('h2', {}, 'Schedule'), h('p', { class: 'soft' }, 'Nothing is scheduled for this week yet. Set the criteria above, then build the schedule.'));
+    if (!draft) return h('section', { class: 'panel' }, h('h2', {}, 'Schedule'), h('p', { class: 'soft' }, 'Nothing is scheduled for this week yet. Select the possible times above, then build the schedule.'));
     const n = draft.sessions.length;
     return h('section', { class: 'row' }, h('div', { class: 'head', 'data-wide': '' },
       h('div', {}, h('h2', {}, 'Schedule'), h('p', { class: 'soft' }, data.unpublished ? (data.published ? 'You have changes that students cannot see yet.' : 'Not published yet. Students cannot see it.') : 'Published. Students can see this schedule.')),
       data.unpublished && h('button', { class: 'primary', disabled: data.stale, onclick: act('publish', 'Schedule published') }, 'Publish to students')),
-    data.stale && h('p', { class: 'notice' }, 'Criteria, availability or another subteam’s shifts have changed since this was built. Rebuild the schedule to use the latest.'),
-    draft.shortBy > 0 && h('p', { class: 'notice' }, `Only ${n} of ${n + draft.shortBy} days could be scheduled, because the leader is not free on enough of the selected days.`),
+    data.stale && h('p', { class: 'notice' }, 'Possible times, availability or another subteam’s shifts have changed since this was built. Rebuild the schedule to use the latest.'),
+    draft.shortBy > 0 && h('p', { class: 'notice' }, `Only ${n} of ${n + draft.shortBy} days could be scheduled, because there are not enough selected days when anyone is free.`),
     h('div', { class: 'sessions' }, draft.sessions.map((s) => sessionCard(s))),
     draft.missed.length > 0 && h('p', { class: 'notice' }, `Not free for any scheduled shift: ${names(draft.missed)}.`));
   }
+
+  const leaderPicker = (i) => {
+    const ids = data.people.filter((p) => p.isLeader).sort((a, b) => a.leaderNo - b.leaderNo).map((p) => p.id), other = ids[1 - i];
+    return h('label', {}, i ? 'Second leader (optional)' : 'Subteam leader', h('select', { 'data-key': `leader${i}`, onchange: attempt(async (e) => {
+      const chosen = e.target.value ? +e.target.value : null;
+      try { await api('PUT', `/leaders/${tab.id}`, { personIds: (i ? [other, chosen] : [chosen, other]).filter((x) => x != null) }); }
+      finally { data = await api('GET', url); if (current()) draw(); }
+    }) }, options([['', i ? 'No second leader' : 'No leader'], ...data.people.filter((p) => p.id !== other).map((p) => [String(p.id), p.name])], String(ids[i] ?? ''))));
+  };
 
   function draw() {
     // Redrawing between press and release would swallow the click, so wait for the release.
@@ -234,16 +242,12 @@ async function teamPage(main, tab, current) {
       const s = data.published?.sessions;
       return main.replaceChildren(head, s?.length ? h('div', { class: 'sessions' }, s.map((x) => sessionCard(x))) : h('div', { class: 'panel' }, h('p', {}, 'No schedule has been published for this week yet.')));
     }
-    const leader = data.people.find((p) => p.isLeader);
-    const lead = h('div', { class: 'row' }, full && data.people.length
-      ? h('label', {}, 'Subteam leader', h('select', { 'data-key': 'leader', onchange: attempt(async (e) => {
-        await api('PUT', `/leader/${tab.id}`, { personId: e.target.value ? +e.target.value : null });
-        data = await api('GET', url); if (current()) draw();
-      }) }, options([['', 'Choose the leader'], ...data.people.map((p) => [String(p.id), p.name])], String(leader?.id ?? ''))))
-      : h('p', {}, h('strong', {}, 'Leader: '), leader?.name ?? 'not chosen yet'),
-    h('p', { class: 'soft' }, leader ? 'Shifts are only ever placed when the leader is free.' : 'A leader is needed before a schedule can be built.'));
+    const leaders = data.people.filter((p) => p.isLeader);
+    const lead = h('div', { class: 'row end' }, full && data.people.length ? [leaderPicker(0), leaders.length > 0 && leaderPicker(1)]
+      : h('p', {}, h('strong', {}, leaders.length > 1 ? 'Leaders: ' : 'Leader: '), leaders.map((p) => p.name).join(' and ') || 'none'),
+    h('p', { class: 'soft' }, 'Everyone’s availability counts equally, including the leaders’.'));
     main.replaceChildren(...[head,
-      data.people.length ? lead : h('p', { class: 'notice' }, 'This subteam has no people yet. ', full ? h('a', { href: '#roster' }, 'Import the availability spreadsheet') : 'Ask a captain or mentor to import the availability spreadsheet.'),
+      data.people.length ? lead : h('p', { class: 'notice' }, 'This subteam has no people yet. ', full ? h('a', { href: '#import' }, 'Import the availability spreadsheet') : 'Ask a captain or mentor to import the availability spreadsheet.'),
       grid(), result()].filter(Boolean));
     main.querySelector('.scroll').scrollLeft = scroll;
     if (key) { const el = main.querySelector(`[data-key="${key}"]`); if (el) { if (typing) el.value = typing; el.focus({ preventScroll: true }); } }
@@ -259,35 +263,100 @@ async function weekPage(main, tab, current) {
     ...(sessions.length ? dates.filter((d) => sessions.some((s) => s.date === d)).map((d) => h('section', { class: 'panel' },
       h('h2', {}, fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })),
       h('div', { class: 'scroll' }, h('table', { class: 'list wide' },
-        h('thead', {}, h('tr', {}, ['Time', 'Subteam', 'Leader', 'Attending', 'Status'].map((t) => h('th', { scope: 'col' }, t)))),
+        h('thead', {}, h('tr', {}, ['Time', 'Subteam', 'Attending', 'Status'].map((t) => h('th', { scope: 'col' }, t)))),
         h('tbody', {}, sessions.filter((s) => s.date === d).map((s) => h('tr', {}, h('td', {}, span(s)), h('td', {}, h('a', { href: '#' + s.subteam }, teamName(s.subteam))),
-          h('td', {}, s.leader.name), h('td', {}, names(s.attending) || 'No students are free'), h('td', {}, s.published ? 'Published' : 'Draft'))))))))
+          h('td', {}, `${s.attending.length}: ${names(s.attending)}`), h('td', {}, s.published ? 'Published' : 'Draft'))))))))
       : [h('div', { class: 'panel' }, h('p', {}, 'No subteam has a schedule for this week yet. Open a subteam tab to build one.'))]));
 }
 
-/* ---------- availability import ---------- */
-async function rosterPage(main, tab, current, report) {
-  const { people } = await api('GET', '/roster');
+/* ---------- students ---------- */
+const DAY = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
+// Written the way the server reads it back, so an unchanged box saves unchanged.
+const hoursText = (r = []) => r.map(([s, e]) => (s === 0 && e === 1440 ? 'all day' : `${clock(s)}-${clock(e)}`)).join(', ');
+let studentFilter = { text: '', team: '' };
+
+async function studentsPage(main, tab, current) {
+  let { people } = await api('GET', '/roster');
   if (!current()) return;
-  const DAY = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
-  const ranges = (r) => r.map(([s, e]) => (s === 0 && e === 1440 ? 'all day' : `${clock(s)}–${clock(e)}`)).join(', ');
-  const hours = (a) => [...Object.entries(DAY).filter(([k]) => a.weekly[k]?.length).map(([k, l]) => `${l} ${ranges(a.weekly[k])}`),
-    ...Object.entries(a.dates).map(([d, r]) => `${shortDay(d)} ${ranges(r) || 'not free'}`)].join('; ') || 'Never free';
-  const file = h('input', { type: 'file', name: 'file', accept: '.xlsx', required: true });
+  const reload = async () => { ({ people } = await api('GET', '/roster')); if (current()) draw(); };
+  const body = h('tbody'), count = h('h2', { role: 'status' });
+  const search = h('input', { type: 'search', value: studentFilter.text, oninput: () => { studentFilter.text = search.value; draw(); } });
+  const team = h('select', { onchange: () => { studentFilter.team = team.value; draw(); } }, options([['', 'All subteams'], ...subteams.map((s) => [s.id, s.name])], studentFilter.team));
+  const draw = () => {
+    const q = studentFilter.text.trim().toLowerCase();
+    const shown = people.filter((p) => (!q || `${p.name} ${p.email}`.toLowerCase().includes(q)) && (!studentFilter.team || p.subteams.some((s) => s.id === studentFilter.team)));
+    count.textContent = shown.length === people.length ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : `${shown.length} of ${people.length} people`;
+    body.replaceChildren(...shown.map((p) => h('tr', {},
+      h('th', { scope: 'row' }, h('strong', {}, p.name), h('div', { class: 'soft small' }, p.subteams.map((s) => teamName(s.id) + (s.leader ? ' (leader)' : '')).join(', ')),
+        Object.entries(p.availability.dates).length > 0 && h('div', { class: 'small' }, 'One-off: ' + Object.entries(p.availability.dates).sort().map(([d, r]) => `${shortDay(d)} ${hoursText(r) || 'not free'}`).join('; '))),
+      Object.keys(DAY).map((d) => h('td', {}, p.availability.weekly[d]?.length ? p.availability.weekly[d].map((r) => h('div', {}, hoursText([r]))) : h('span', { class: 'soft', 'aria-label': 'Not free' }, '–'))),
+      h('td', { class: 'actions' }, h('button', { class: 'plain', 'aria-label': `Edit ${p.name}`, onclick: () => editPerson(p, reload) }, 'Edit'),
+        h('button', { class: 'plain', 'aria-label': `Remove ${p.name}`, onclick: attempt(async () => {
+          if (!confirm(`Remove ${p.name} and their availability? This cannot be undone. Schedules already built keep their name until you rebuild and publish them.`)) return;
+          await api('DELETE', `/people/${p.id}`); await reload(); toast(`${p.name} removed`);
+        }) }, 'Remove')))));
+  };
+  draw();
+  main.replaceChildren(h('h1', {}, 'Students'), people.length ? h('section', { class: 'panel' },
+    h('div', { class: 'head' }, count, h('div', { class: 'row end' }, h('label', {}, 'Search', search), h('label', {}, 'Subteam', team))),
+    h('p', { class: 'soft' }, 'Usual weekly availability. Importing a spreadsheet replaces this list, including edits made here.'),
+    h('div', { class: 'scroll' }, h('table', { class: 'list people' }, h('thead', {}, h('tr', {}, ['Name', ...Object.values(DAY), ''].map((t) => h('th', { scope: 'col' }, t)))), body)))
+    : h('div', { class: 'panel' }, h('p', {}, 'No one is on the list yet. ', h('a', { href: '#import' }, 'Import the availability spreadsheet'), '.')));
+}
+
+function editPerson(p, done) {
   const err = h('p', { class: 'error', role: 'alert' });
+  const name = h('input', { value: p.name, required: true, maxLength: 100 }), email = h('input', { type: 'email', value: p.email });
+  const teams = subteams.map((s) => [s.id, h('input', { type: 'checkbox', checked: p.subteams.some((x) => x.id === s.id) }), s.name]);
+  const days = Object.entries(DAY).map(([d, label]) => [d, h('input', { value: hoursText(p.availability.weekly[d]), maxLength: 300 }), label]);
+  const dates = h('div', { class: 'dates' });
+  const addDate = (date = '', hours = '') => {
+    const row = h('div', { class: 'row end' }, h('label', {}, 'Date', h('input', { type: 'date', value: date, required: true })),
+      h('label', {}, 'Free', h('input', { value: hours, maxLength: 300 })), h('button', { type: 'button', class: 'plain', onclick: () => row.remove() }, 'Remove date'));
+    dates.append(row);
+    return row;
+  };
+  for (const [d, r] of Object.entries(p.availability.dates).sort()) addDate(d, hoursText(r));
+  const save = h('button', { class: 'primary' }, 'Save changes');
+  const dialog = h('dialog', { 'aria-labelledby': 'edit-title', onclose: () => dialog.remove() }, h('form', { onsubmit: async (e) => {
+    e.preventDefault(); err.textContent = ''; save.disabled = true;
+    try {
+      const { notes } = await api('PUT', `/people/${p.id}`, {
+        name: name.value, email: email.value, subteams: teams.filter(([, box]) => box.checked).map(([id]) => id),
+        weekly: Object.fromEntries(days.map(([d, input]) => [d, input.value])),
+        dates: [...dates.children].map((r) => { const [date, hours] = r.querySelectorAll('input'); return { date: date.value, hours: hours.value }; }),
+      });
+      dialog.close(); await done();
+      toast(notes.length ? `Saved. ${notes.join('. ')}. Add am or pm if that is wrong.` : `${name.value.trim()} saved. Rebuild any schedule this affects.`);
+    } catch (x) { if (dialog.open) err.textContent = x.message; else toast(x.message); save.disabled = false; }
+  } }, h('h2', { id: 'edit-title' }, `Edit ${p.name}`),
+  h('div', { class: 'fields' }, h('label', {}, 'Name', name), h('label', {}, 'Email (optional)', email)),
+  h('fieldset', {}, h('legend', {}, 'Subteams'), teams.map(([, box, label]) => h('label', { class: 'check' }, box, label))),
+  h('fieldset', {}, h('legend', {}, 'Usual week'), h('p', { class: 'soft small' }, 'Write times like 3:30pm-6pm, with commas between several. “All day” and “after 4pm” work too. Leave a day blank if they are not free.'),
+    h('div', { class: 'fields' }, days.map(([, input, label]) => h('label', {}, label, input)))),
+  h('fieldset', {}, h('legend', {}, 'One-off dates'), h('p', { class: 'soft small' }, 'These replace the usual hours on that date. Leave “Free” blank if they are away.'), dates,
+    h('div', {}, h('button', { type: 'button', onclick: () => addDate().querySelector('input').focus() }, 'Add a date'))),
+  err, h('div', { class: 'row' }, save, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'))));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+/* ---------- import ---------- */
+async function importPage(main, tab, current) {
+  const file = h('input', { type: 'file', name: 'file', accept: '.xlsx', required: true });
+  const err = h('p', { class: 'error', role: 'alert' }), out = h('div', { role: 'status' });
   const form = h('form', { class: 'row end', onsubmit: async (e) => {
-    e.preventDefault(); err.textContent = '';
-    try { const r = await api('POST', '/roster', file.files[0]); if (current()) await rosterPage(main, tab, current, r); }
-    catch (x) { err.textContent = x.message; }
+    e.preventDefault(); err.textContent = ''; out.replaceChildren();
+    try {
+      const r = await api('POST', '/roster', file.files[0]);
+      form.reset();
+      out.replaceChildren(h('div', { class: 'notice' }, h('strong', {}, `${r.count} ${r.count === 1 ? 'person' : 'people'} imported${r.removed ? `, ${r.removed} removed` : ''}. `),
+        r.issues.length ? [`Check ${r.issues.length === 1 ? 'this' : `these ${r.issues.length} things`} in the spreadsheet:`, h('ul', {}, r.issues.map((i) => h('li', {}, i)))] : 'Everything in the file was read. ',
+        h('a', { href: '#students' }, 'See everyone on the Students tab')));
+    } catch (x) { err.textContent = x.message; }
   } }, h('label', {}, 'Excel workbook (.xlsx)', file), h('button', { class: 'primary' }, 'Import'), h('a', { class: 'button', href: '/api/template.xlsx' }, 'Download template'));
-  main.replaceChildren(h('h1', {}, 'Availability'), h('section', { class: 'panel' },
-    h('h2', {}, 'Import from Excel'), h('p', { class: 'soft' }, 'Each import replaces the whole list below, so include everyone. Schedules that are already built stay as they are until you rebuild them.'), form, err),
-  ...(report ? [h('div', { class: 'notice', role: 'status' }, h('strong', {}, `${report.count} ${report.count === 1 ? 'person' : 'people'} imported${report.removed ? `, ${report.removed} removed` : ''}. `),
-    report.issues.length ? [`Check ${report.issues.length === 1 ? 'this' : `these ${report.issues.length} things`} in the spreadsheet:`, h('ul', {}, report.issues.map((i) => h('li', {}, i)))] : 'Everything in the file was read.')] : []),
-  h('section', { class: 'panel' }, h('h2', {}, people.length ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : 'No one yet'),
-    people.length ? h('div', { class: 'scroll' }, h('table', { class: 'list wide' }, h('thead', {}, h('tr', {}, ['Name', 'Subteam', 'Free'].map((t) => h('th', { scope: 'col' }, t)))),
-      h('tbody', {}, people.map((p) => h('tr', {}, h('td', {}, p.name), h('td', {}, p.subteams.map((s) => teamName(s.id) + (s.leader ? ' (leader)' : '')).join(', ')), h('td', {}, hours(p.availability)))))))
-      : h('p', { class: 'soft' }, 'Download the template, fill in one row per person, then import it here.')));
+  main.replaceChildren(h('h1', {}, 'Import'), h('section', { class: 'panel' }, h('h2', {}, 'Import availability from Excel'),
+    h('p', { class: 'soft' }, 'Each import replaces everyone on the Students tab, including edits made there, so include the whole team. Schedules that are already built stay as they are until you rebuild them.'), form, err), out);
 }
 
 /* ---------- access ---------- */
@@ -328,7 +397,7 @@ async function accessPage(main, tab, current) {
   const backupFile = h('input', { type: 'file', accept: '.json', required: true });
   const restoreErr = h('p', { class: 'error', role: 'alert' });
   const backup = h('section', { class: 'panel' }, h('h2', {}, 'Backup'),
-    h('p', { class: 'soft' }, 'A backup holds the availability list and every week’s criteria and schedules. Accounts are not included. It contains students’ details, so store it somewhere private.'),
+    h('p', { class: 'soft' }, 'A backup holds the availability list and every week’s possible times and schedules. Accounts are not included. It contains students’ details, so store it somewhere private.'),
     h('div', {}, h('a', { class: 'button', href: '/api/backup' }, 'Download backup')),
     h('form', { class: 'row end', onsubmit: async (e) => {
       e.preventDefault(); restoreErr.textContent = '';
