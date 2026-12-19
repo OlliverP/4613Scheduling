@@ -22,23 +22,27 @@ Run the tests with `npm test`.
 
 | Role | Access |
 | --- | --- |
-| Captain, Mentor | Everything: all subteams, Excel import, invites, roles |
-| Subteam leader | Sets criteria, builds and publishes for their own subteam only |
+| Captain, Mentor | Everything: all subteams, Students tab, Excel import, invites, roles |
+| Subteam leader | Sets possible times, builds and publishes for their own subteam only |
 | Student | Sees the published schedule for their own subteam only |
 
-Leaders and students choose their subteam from a list when they join. Captains and mentors can change anyone's role or subteam later. Being a "Subteam leader" account is separate from being the leader in the spreadsheet, which is whose availability the schedule follows.
+Leaders and students choose their subteam from a list when they join. Captains and mentors can change anyone's role or subteam later. Being a "Subteam leader" account is separate from being the leader in the spreadsheet, which is only a label on the schedule.
 
 ## How shifts are chosen
 
-1. A shift is only placed when the subteam leader is free for all of it. If that leaves fewer days than requested, fewer are scheduled and the page says so.
-2. Each date gets at most one shift per subteam.
-3. Of the remaining combinations, it picks the one that gives the most different students at least one shift, then the one with the highest total attendance, then the earliest in the week.
+For each subteam and week you enter the number of days and the possible times. The scheduler then:
 
-A student counts only if they are free for the whole shift. Someone in two subteams is not booked into overlapping shifts; leading one subteam comes before attending another.
+1. Counts who is free for the whole of each possible time. Everyone counts equally, including the leader.
+2. Uses at most one shift per date, up to the number of days.
+3. Picks the combination with the most people attending in total. If that ties, it picks the one that reaches the most different people, then the earliest in the week.
+
+A time nobody can make is never used. Someone in two subteams is not counted as free while they are booked with the other one, so whichever subteam is built first gets them.
 
 ## Excel layout
 
-Download the template from the **Availability** tab. It needs Name, Subteam and day columns; Email and Leader are optional. Cells can say `3:30pm-6pm`, `3:30-6`, `after 4pm`, `all day`, or several times separated by commas. Blank means not free. A column headed with a date (day first, `21/12/2026`) replaces that weekday's column for that date.
+Download the template from the **Import** tab. It needs Name, Subteam and day columns; Email and Leader are optional, with up to two leaders per subteam. Cells can say `3:30pm-6pm`, `3:30-6`, `after 4pm`, `all day`, or several times separated by commas. Blank means not free. A column headed with a date (day first, `21/12/2026`) replaces that weekday's column for that date.
+
+Use the **Students** tab to see, edit or remove people without a spreadsheet. The next import replaces the whole list, including those edits.
 
 Keep emails consistent between imports, or names if you do not use emails: that is how people are matched.
 
