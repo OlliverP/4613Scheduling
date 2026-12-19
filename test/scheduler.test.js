@@ -9,24 +9,31 @@ const free = (...days) => ({ weekly: Object.fromEntries(days.map((d) => [d, [[90
 const p = (id, availability, isLeader = false) => ({ id, name: 'P' + id, isLeader, availability });
 const crit = (days, ...dates) => ({ days, shifts: [{ start: 930, end: 1080, dates }] });
 
-test('leader beats any number of students', () => {
+test('goes where the most people can come, even without the leader', () => {
   const people = [p(1, free('mon'), true), ...[2, 3, 4, 5].map((i) => p(i, free('tue')))];
   const r = buildSchedule(people, crit(1, MON, TUE));
-  assert.deepEqual(r.sessions.map((s) => s.date), [MON]);
-  assert.deepEqual(r.missed, [2, 3, 4, 5]);
+  assert.deepEqual(r.sessions.map((s) => s.date), [TUE]);
+  assert.deepEqual(r.missed, [1]);
 });
-test('never fills the day count with days the leader cannot make', () => {
-  const r = buildSchedule([p(1, free('mon'), true), p(2, free('mon', 'tue'))], crit(2, MON, TUE));
+test('the leader counts as one person, and no leader is needed', () => {
+  const people = [p(1, free('tue'), true), p(2, free('mon')), p(3, free('tue'))];
+  assert.deepEqual(buildSchedule(people, crit(1, MON, TUE)).sessions[0].attending, [1, 3]);
+  assert.equal(buildSchedule(people.slice(1), crit(1, MON, TUE)).sessions[0].date, MON);
+});
+test('never uses a time nobody can make', () => {
+  const r = buildSchedule([p(1, free('mon')), p(2, free('mon'))], crit(2, MON, TUE));
   assert.equal(r.sessions.length, 1); assert.equal(r.shortBy, 1);
 });
-test('reaches every student before maximising attendance', () => {
-  const people = [p(1, free('mon', 'tue', 'wed'), true), p(2, free('mon', 'tue')), p(3, free('mon', 'tue')), p(4, free('wed'))];
-  assert.deepEqual(buildSchedule(people, crit(2, MON, TUE, WED)).sessions.map((s) => s.date), [MON, WED]);
+test('total attendance first, then reaching different people', () => {
+  const most = [p(1, free('mon', 'tue')), p(2, free('mon', 'tue')), p(3, free('wed'))];
+  assert.deepEqual(buildSchedule(most, crit(2, MON, TUE, WED)).sessions.map((s) => s.date), [MON, TUE]);
+  const tie = [p(1, free('mon', 'tue')), p(2, free('wed'))];
+  assert.deepEqual(buildSchedule(tie, crit(2, MON, TUE, WED)).sessions.map((s) => s.date), [MON, WED]);
 });
 test('one shift per date, partial availability does not count', () => {
   const people = [p(1, { weekly: { mon: [[0, 1440]] }, dates: {} }, true), p(2, { weekly: { mon: [[930, 1000]] }, dates: {} })];
   const r = buildSchedule(people, { days: 2, shifts: [{ start: 930, end: 1080, dates: [MON] }, { start: 930, end: 1000, dates: [MON] }] });
-  assert.equal(r.sessions.length, 1); assert.equal(r.sessions[0].end, 1000);
+  assert.equal(r.sessions.length, 1); assert.equal(r.sessions[0].end, 1000); assert.equal(r.options.find((o) => o.end === 1080).attending.length, 1);
 });
 test('date column replaces the weekday, and bookings elsewhere block', () => {
   const leader = p(1, { weekly: { mon: [[900, 1080]], tue: [[900, 1080]] }, dates: { [MON]: [] } }, true);
@@ -41,15 +48,15 @@ test('matches brute force on random inputs', () => {
     const people = Array.from({ length: 6 }, (_, i) => p(i + 1, { weekly: Object.fromEntries(keys.map((k) => [k, [[[900, 1080]], [[900, 1000]], [[1000, 1080]], []][Math.floor(rnd() * 4)]])), dates: {} }, i === 0));
     const days = 1 + Math.floor(rnd() * 3);
     const r = buildSchedule(people, { days, shifts: [{ start: 900, end: 1000, dates: all }, { start: 1000, end: 1080, dates: all }] });
-    const usable = r.options.filter((o) => o.leaderFree);
+    const usable = r.options.filter((o) => o.attending.length);
     let best = [0, 0, 0];
     for (let m = 0; m < 2 ** usable.length; m++) {
       const set = usable.filter((_, i) => m >> i & 1);
       if (set.length > days || new Set(set.map((s) => s.date)).size !== set.length) continue;
-      const sc = [set.length, new Set(set.flatMap((s) => s.attending)).size, set.reduce((a, s) => a + s.attending.length, 0)];
+      const sc = [set.length, set.reduce((a, s) => a + s.attending.length, 0), new Set(set.flatMap((s) => s.attending)).size];
       const d = sc.map((x, i) => x - best[i]).find((x) => x); if (d > 0) best = sc;
     }
-    assert.deepEqual([r.sessions.length, new Set(r.sessions.flatMap((s) => s.attending)).size, r.sessions.reduce((a, s) => a + s.attending.length, 0)], best);
+    assert.deepEqual([r.sessions.length, r.sessions.reduce((a, s) => a + s.attending.length, 0), new Set(r.sessions.flatMap((s) => s.attending)).size], best);
   }
 });
 test('largest input stays fast', () => {
