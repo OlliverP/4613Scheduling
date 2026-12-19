@@ -30,13 +30,17 @@ Leaders and students choose their subteam from a list when they join. Captains a
 
 ## How shifts are chosen
 
-For each subteam and week you enter the number of days and the possible times. The scheduler then:
+There are three shifts: 8:30am to 1pm, noon to 4pm, and 4pm to 8pm. For each subteam and week you enter the number of days, then choose the possible shifts and the dates each could run. The scheduler then:
 
-1. Counts who is free for the whole of each possible time. Everyone counts equally, including the leader.
+1. Counts who can make each possible shift. They must be free for the whole shift, except that 4pm to 8pm only needs them until 6pm. Anyone leaving early is marked, such as "until 6pm". Everyone counts equally, including the leader.
 2. Uses at most one shift per date, up to the number of days.
 3. Picks the combination with the most people attending in total. If that ties, it picks the one that reaches the most different people, then the earliest in the week.
 
 A time nobody can make is never used. Someone in two subteams is not counted as free while they are booked with the other one, so whichever subteam is built first gets them.
+
+The **Whole team** tab shows every subteam's shifts for the week. **Download PDF** there lists each shift and everyone attending, and marks any subteam that has not been published yet.
+
+To change the shift times, or how long people must stay, edit `SHIFT_TIMES` in `lib/scheduler.js` and the times mentioned in `lib/importer.js` and `public/app.js`.
 
 ## Excel layout
 
@@ -44,7 +48,7 @@ On the **Import** tab, choose a first date and how many weeks to cover, then dow
 
 Your own sheet works too. It needs Name, Subteam and date columns; Email and Leader are optional, with up to two leaders per subteam. Head each date column with a date, day first: `21/12/2026`, `Mon 21 Dec` or a real Excel date. Days of the week on their own are not accepted.
 
-Cells can say `3:30pm-6pm`, `3:30-6`, `after 4pm`, `all day`, or several times separated by commas. Blank means not free.
+Cells can say `4pm-8pm`, `8:30-1`, `after 4pm`, `all day`, or several times separated by commas. Blank means not free. People must be free for the whole shift, except that 4pm to 8pm only needs them until 6pm.
 
 Importing replaces the dates in the file and keeps other dates, so each week can be imported on its own. Anyone who is not in the file is removed. Use the **Students** tab to see, edit or remove people without a spreadsheet.
 
