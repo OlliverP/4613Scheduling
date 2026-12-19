@@ -35,12 +35,12 @@ async function sheet(rows) {
   const wb = new ExcelJS.Workbook(); wb.addWorksheet('S').addRows(rows);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
-const HEAD = ['Name', 'Email', 'Subteam', 'Leader', 'Monday', 'Tuesday', 'Wednesday'];
+const HEAD = ['Name', 'Email', 'Subteam', 'Leader', '21/12/2026', 'Tue 22 Dec 2026', new Date('2026-12-23T00:00:00Z')];
 
 test('template round-trips with no problems', async (t) => {
   const { cap } = await start(t);
-  const r = await cap('POST', '/api/roster', (await cap('GET', '/api/template.xlsx')).body);
-  assert.equal(r.body.count, 2);
+  const r = await cap('POST', '/api/roster', (await cap('GET', `/api/template.xlsx?from=${MON}&weeks=2`)).body);
+  assert.equal(r.body.count, 2); assert.equal(r.body.dates.length, 14); assert.equal(r.body.dates[0], MON);
   assert.deepEqual(r.body.issues, []);
 });
 test('roles: what each level can and cannot do', async (t) => {
@@ -137,10 +137,10 @@ test('rejects bad files and bad criteria without touching the roster', async (t)
 });
 test('date headings, split names and typed dates', async (t) => {
   const { cap } = await start(t);
-  await cap('POST', '/api/roster', await sheet([['First name', 'Surname', 'Sub-team', 'Team leader', 'Mon', '21/12/2026', new Date('2026-12-28T00:00:00Z')], ['Lee', 'Ng', 'strategy', 'y', 'all day', '4pm-6pm', 'no']]));
+  await cap('POST', '/api/roster', await sheet([['First name', 'Surname', 'Sub-team', 'Team leader', '21/12/2026', new Date('2026-12-28T00:00:00Z')], ['Lee', 'Ng', 'strategy', 'y', '4pm-6pm', 'no']]));
   const [p] = (await cap('GET', '/api/roster')).body.people;
   assert.equal(p.name, 'Lee Ng');
-  assert.deepEqual(p.availability, { weekly: { mon: [[0, 1440]] }, dates: { [MON]: [[960, 1080]], '2026-12-28': [] } });
+  assert.deepEqual(p.availability, { dates: { [MON]: [[960, 1080]], '2026-12-28': [] } });
 });
 test('two people racing for one single-use link: only one gets in', async (t) => {
   const { cap, join } = await start(t);
@@ -193,14 +193,14 @@ test('editing and removing a person', async (t) => {
   const list = async () => (await cap('GET', '/api/roster')).body.people;
   const [ana, lee] = await list();
   await cap('PUT', PATH, { days: 1, shifts: [{ start: 930, end: 1080, dates: [MON, TUE] }] }); await cap('POST', PATH + '/build');
-  const body = { name: ' Lee  Ng ', email: 'lee@x.org', subteams: ['software', 'strategy'], weekly: { tue: '3pm-6pm, 7pm-midnight', wed: '7-9' }, dates: [{ date: MON, hours: '' }] };
+  const body = { name: ' Lee  Ng ', email: 'lee@x.org', subteams: ['software', 'strategy'], dates: { [MON]: '', [TUE]: '3pm-6pm, 7pm-midnight', '2026-12-23': '7-9', '2026-12-24': '' } };
   const saved = await cap('PUT', `/api/people/${lee.id}`, body);
   assert.equal(saved.status, 200); assert.equal(saved.body.notes.length, 1);
   const now = (await list()).find((p) => p.id === lee.id);
   assert.equal(now.name, 'Lee Ng'); assert.deepEqual(now.subteams, [{ id: 'software', leader: true }, { id: 'strategy', leader: false }]);
-  assert.deepEqual([now.availability.weekly.mon, now.availability.weekly.tue, now.availability.dates], [[], [[900, 1080], [1140, 1440]], { [MON]: [] }]);
+  assert.deepEqual(now.availability, { dates: { [MON]: [], [TUE]: [[900, 1080], [1140, 1440]], '2026-12-23': [[420, 540]] } });
   assert.equal((await cap('GET', PATH)).body.stale, true);
-  for (const bad of [{ name: '' }, { subteams: [] }, { subteams: ['x'] }, { weekly: { mon: 'maybe' } }, { dates: [{ date: '2026-02-30', hours: '' }] }, { dates: [body.dates[0], body.dates[0]] }, { name: 'ANA', email: '' }]) {
+  for (const bad of [{ name: '' }, { subteams: [] }, { subteams: ['x'] }, { dates: { [MON]: 'maybe' } }, { dates: { '2026-02-30': '' } }, { dates: null }, { name: 'ANA', email: '' }]) {
     assert.equal((await cap('PUT', `/api/people/${lee.id}`, { ...body, ...bad })).status, 400, JSON.stringify(bad));
   }
   assert.deepEqual((await list()).find((p) => p.id === lee.id), now);
@@ -208,4 +208,33 @@ test('editing and removing a person', async (t) => {
   assert.deepEqual((await list()).map((p) => p.name), ['Lee Ng']);
   assert.equal((await cap('DELETE', `/api/people/${ana.id}`)).status, 404);
   assert.deepEqual((await cap('GET', PATH)).body.people.map((p) => p.name), ['Lee Ng']);
+});
+test('importing a week keeps other dates, and the sheet comes back filled in', async (t) => {
+  const { cap } = await start(t);
+  const av = async () => (await cap('GET', '/api/roster')).body.people.map((p) => [p.name, p.availability.dates]);
+  const week = (date, ...rows) => sheet([['Name', 'Subteam', date], ...rows]).then((f) => cap('POST', '/api/roster', f));
+  await week('21/12/2026', ['Ana', 'Strategy', '3pm-6pm'], ['Bo', 'Strategy', 'all day']);
+  await week('28/12/2026', ['Ana', 'Strategy', '4pm-6pm'], ['Cy', 'Strategy', '']);
+  assert.deepEqual(await av(), [['Ana', { [MON]: [[900, 1080]], '2026-12-28': [[960, 1080]] }], ['Cy', { '2026-12-28': [] }]]);
+  await week('21/12/2026', ['Ana', 'Strategy', ''], ['Cy', 'Strategy', 'noon-3pm']);
+  const before = await av(); assert.deepEqual(before[0][1][MON], []);
+  const again = await cap('POST', '/api/roster', (await cap('GET', `/api/template.xlsx?from=${MON}&weeks=2`)).body);
+  assert.deepEqual(again.body.issues, []);
+  const after = await av(); for (const [i, [, d]] of before.entries()) for (const k in d) assert.deepEqual(after[i][1][k], d[k]);
+  for (const q of ['', '?from=x&weeks=1', `?from=${MON}&weeks=9`]) assert.equal((await cap('GET', '/api/template.xlsx' + q)).status, 400);
+});
+test('weekday headings are refused, and old weekday data is flagged and dropped', async (t) => {
+  const { db, cap } = await start(t);
+  const bad = await cap('POST', '/api/roster', await sheet([['Name', 'Subteam', 'Monday', 'Tues'], ['Ana', 'Strategy', 'all day', '']]));
+  assert.equal(bad.status, 400); assert.match(bad.body.error, /days of the week/);
+  await db.batch([['INSERT INTO people (key, name, email, availability) VALUES (?, ?, ?, ?)', 'name:ana', 'Ana', '', JSON.stringify({ weekly: { mon: [[0, 1440]] }, dates: {} })], ["INSERT INTO memberships VALUES (1, 'strategy', 0)"]]);
+  const S = PATH.replace('software', 'strategy');
+  const v = (await cap('PUT', S, { days: 1, shifts: [{ start: 930, end: 1080, dates: [MON] }] })).body;
+  assert.deepEqual([v.options[0].attending, v.options[0].noData], [[], true]);
+  assert.equal((await cap('GET', '/api/roster')).body.weekdayOnly, 1);
+  assert.equal((await cap('POST', '/api/restore', Buffer.from(JSON.stringify((await cap('GET', '/api/backup')).body)))).status, 200);
+  const mixed = await cap('POST', '/api/roster', await sheet([['Name', 'Subteam', 'Monday', '21/12/2026', '21 Dec 2026'], ['Ana', 'Strategy', 'all day', '4pm-6pm', 'no']]));
+  assert.equal(mixed.body.issues.length, 2);
+  assert.equal((await cap('GET', '/api/roster')).body.weekdayOnly, 0);
+  assert.equal((await db.get('SELECT availability a FROM people')).a, JSON.stringify({ dates: { [MON]: [[960, 1080]] } }));
 });

@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSchedule } from '../lib/scheduler.js';
-import { parseAvailability } from '../lib/time.js';
+import { parseAvailability, formatAvailability } from '../lib/time.js';
+import { parseDateHeading } from '../lib/importer.js';
 import { parseSubteams } from '../lib/subteams.js';
 
 const MON = '2026-12-21', TUE = '2026-12-22', WED = '2026-12-23';
-const free = (...days) => ({ weekly: Object.fromEntries(days.map((d) => [d, [[900, 1080]]])), dates: {} });
+const free = (...days) => ({ dates: Object.fromEntries(days.map((d) => [{ mon: MON, tue: TUE, wed: WED }[d], [[900, 1080]]])) });
 const p = (id, availability, isLeader = false) => ({ id, name: 'P' + id, isLeader, availability });
 const crit = (days, ...dates) => ({ days, shifts: [{ start: 930, end: 1080, dates }] });
 
@@ -31,21 +32,21 @@ test('total attendance first, then reaching different people', () => {
   assert.deepEqual(buildSchedule(tie, crit(2, MON, TUE, WED)).sessions.map((s) => s.date), [MON, WED]);
 });
 test('one shift per date, partial availability does not count', () => {
-  const people = [p(1, { weekly: { mon: [[0, 1440]] }, dates: {} }, true), p(2, { weekly: { mon: [[930, 1000]] }, dates: {} })];
+  const people = [p(1, { dates: { [MON]: [[0, 1440]] } }, true), p(2, { dates: { [MON]: [[930, 1000]] } })];
   const r = buildSchedule(people, { days: 2, shifts: [{ start: 930, end: 1080, dates: [MON] }, { start: 930, end: 1000, dates: [MON] }] });
   assert.equal(r.sessions.length, 1); assert.equal(r.sessions[0].end, 1000); assert.equal(r.options.find((o) => o.end === 1080).attending.length, 1);
 });
-test('date column replaces the weekday, and bookings elsewhere block', () => {
-  const leader = p(1, { weekly: { mon: [[900, 1080]], tue: [[900, 1080]] }, dates: { [MON]: [] } }, true);
+test('only the dates given count, and bookings elsewhere block', () => {
+  const leader = p(1, { dates: { [MON]: [], [TUE]: [[900, 1080]] } }, true);
   assert.deepEqual(buildSchedule([leader], crit(1, MON, TUE)).sessions.map((s) => s.date), [TUE]);
   leader.busy = [{ date: TUE, start: 1000, end: 1100 }];
   assert.equal(buildSchedule([leader], crit(1, MON, TUE)).sessions.length, 0);
 });
 test('matches brute force on random inputs', () => {
   let seed = 7; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-  const all = [0, 1, 2, 3, 4, 5, 6].map((i) => `2026-12-${21 + i}`), keys = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  const all = [0, 1, 2, 3, 4, 5, 6].map((i) => `2026-12-${21 + i}`);
   for (let n = 0; n < 150; n++) {
-    const people = Array.from({ length: 6 }, (_, i) => p(i + 1, { weekly: Object.fromEntries(keys.map((k) => [k, [[[900, 1080]], [[900, 1000]], [[1000, 1080]], []][Math.floor(rnd() * 4)]])), dates: {} }, i === 0));
+    const people = Array.from({ length: 6 }, (_, i) => p(i + 1, { dates: Object.fromEntries(all.map((k) => [k, [[[900, 1080]], [[900, 1000]], [[1000, 1080]], []][Math.floor(rnd() * 4)]])) }, i === 0));
     const days = 1 + Math.floor(rnd() * 3);
     const r = buildSchedule(people, { days, shifts: [{ start: 900, end: 1000, dates: all }, { start: 1000, end: 1080, dates: all }] });
     const usable = r.options.filter((o) => o.attending.length);
@@ -61,7 +62,7 @@ test('matches brute force on random inputs', () => {
 });
 test('largest input stays fast', () => {
   const all = [0, 1, 2, 3, 4, 5, 6].map((i) => `2026-12-${21 + i}`);
-  const any = { weekly: Object.fromEntries(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => [d, [[0, 1440]]])), dates: {} };
+  const any = { dates: Object.fromEntries(all.map((d) => [d, [[0, 1440]]])) };
   const t = performance.now();
   buildSchedule(Array.from({ length: 60 }, (_, i) => p(i + 1, any, i === 0)), { days: 7, shifts: Array.from({ length: 6 }, (_, i) => ({ start: i * 60, end: i * 60 + 60, dates: all })) });
   const ms = performance.now() - t; console.log(`largest input: ${ms.toFixed(0)} ms`); assert.ok(ms < 3000);
@@ -79,4 +80,14 @@ test('matches subteam names, including the misspellings in the brief', () => {
   assert.deepEqual(parseSubteams('Software and AI; Mechanical Manafacturing and Production').ids, ['software', 'manufacturing']);
   assert.deepEqual(parseSubteams('Eletrical and Control Systems / strategy').ids, ['electrical', 'strategy']);
   assert.deepEqual(parseSubteams('Mechanical').unknown, ['Mechanical']);
+});
+test('reads the ways people write dates', () => {
+  const today = new Date('2026-12-19T12:00:00Z');
+  for (const t of ['21/12/2026', '21.12.26', '2026-12-21', 'mon 21/12/2026', 'monday 21 december', '21 dec 2026', '21-dec-26', '21st dec', 'dec 21', 'december 21, 2026', '21/12']) assert.deepEqual(parseDateHeading(t, today), { date: MON }, t);
+  assert.deepEqual(parseDateHeading('4 jan', today), { date: '2027-01-04' });
+  for (const t of ['12/21/2026', '31/2/2026', '30 feb']) assert.deepEqual(parseDateHeading(t, today), { badDate: true }, t);
+  for (const t of ['monday', 'name', 'dec 2026', 'subteam 1']) assert.equal(parseDateHeading(t, today), null, t);
+});
+test('hours survive being written out and read back', () => {
+  for (const r of [[[0, 1440]], [[930, 1080], [1140, 1440]], [[0, 300]], [[540, 720]], [[725, 800]], []]) assert.deepEqual(parseAvailability(formatAvailability(r)).ranges, r);
 });
