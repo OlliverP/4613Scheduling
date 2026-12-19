@@ -187,10 +187,10 @@ async function teamPage(main, tab, current) {
           const picked = on && data.draft?.sessions.some((x) => x.date === d && x.start === s.start && x.end === s.end);
           const away = o && everyone > 0 && !o.attending.length;
           const inner = !on ? 'Not used' : picked ? [h('b', {}, o ? `${o.attending.length} of ${everyone}` : '…'), 'Scheduled']
-            : away ? 'No one free' : [h('b', {}, o ? `${o.attending.length} of ${everyone}` : '…'), 'free'];
+            : away ? (o.noData ? 'No answers yet' : 'No one free') : [h('b', {}, o ? `${o.attending.length} of ${everyone}` : '…'), 'free'];
           return h('td', {}, h('button', {
             class: `cell${on ? ' on' : ''}${picked ? ' picked' : away ? ' away' : ''}`, 'aria-pressed': String(on), 'data-key': `c${i}${d}`,
-            'aria-label': `${shortDay(d)}, ${span(s)}: ${!on ? 'not used' : picked ? 'scheduled' : away ? 'possible, no one free' : `possible${o ? `, ${o.attending.length} of ${everyone} free` : ''}`}`,
+            'aria-label': `${shortDay(d)}, ${span(s)}: ${!on ? 'not used' : picked ? 'scheduled' : away ? `possible, ${o.noData ? 'no availability entered' : 'no one free'}` : `possible${o ? `, ${o.attending.length} of ${everyone} free` : ''}`}`,
             onclick: () => { s.dates = on ? s.dates.filter((x) => x !== d) : [...s.dates, d]; save(); },
           }, inner));
         }));
@@ -270,15 +270,15 @@ async function weekPage(main, tab, current) {
 }
 
 /* ---------- students ---------- */
-const DAY = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
 // Written the way the server reads it back, so an unchanged box saves unchanged.
 const hoursText = (r = []) => r.map(([s, e]) => (s === 0 && e === 1440 ? 'all day' : `${clock(s)}-${clock(e)}`)).join(', ');
 let studentFilter = { text: '', team: '' };
 
 async function studentsPage(main, tab, current) {
-  let { people } = await api('GET', '/roster');
+  let { people, weekdayOnly } = await api('GET', '/roster');
   if (!current()) return;
-  const reload = async () => { ({ people } = await api('GET', '/roster')); if (current()) draw(); };
+  const reload = async () => { ({ people, weekdayOnly } = await api('GET', '/roster')); if (current()) draw(); };
+  const dates = Array.from({ length: 7 }, (_, i) => addDays(week, i));
   const body = h('tbody'), count = h('h2', { role: 'status' });
   const search = h('input', { type: 'search', value: studentFilter.text, oninput: () => { studentFilter.text = search.value; draw(); } });
   const team = h('select', { onchange: () => { studentFilter.team = team.value; draw(); } }, options([['', 'All subteams'], ...subteams.map((s) => [s.id, s.name])], studentFilter.team));
@@ -287,44 +287,35 @@ async function studentsPage(main, tab, current) {
     const shown = people.filter((p) => (!q || `${p.name} ${p.email}`.toLowerCase().includes(q)) && (!studentFilter.team || p.subteams.some((s) => s.id === studentFilter.team)));
     count.textContent = shown.length === people.length ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : `${shown.length} of ${people.length} people`;
     body.replaceChildren(...shown.map((p) => h('tr', {},
-      h('th', { scope: 'row' }, h('strong', {}, p.name), h('div', { class: 'soft small' }, p.subteams.map((s) => teamName(s.id) + (s.leader ? ' (leader)' : '')).join(', ')),
-        Object.entries(p.availability.dates).length > 0 && h('div', { class: 'small' }, 'One-off: ' + Object.entries(p.availability.dates).sort().map(([d, r]) => `${shortDay(d)} ${hoursText(r) || 'not free'}`).join('; '))),
-      Object.keys(DAY).map((d) => h('td', {}, p.availability.weekly[d]?.length ? p.availability.weekly[d].map((r) => h('div', {}, hoursText([r]))) : h('span', { class: 'soft', 'aria-label': 'Not free' }, '–'))),
-      h('td', { class: 'actions' }, h('button', { class: 'plain', 'aria-label': `Edit ${p.name}`, onclick: () => editPerson(p, reload) }, 'Edit'),
+      h('th', { scope: 'row' }, h('strong', {}, p.name), h('div', { class: 'soft small' }, p.subteams.map((s) => teamName(s.id) + (s.leader ? ' (leader)' : '')).join(', '))),
+      dates.map((d) => { const r = p.availability.dates[d]; return h('td', {}, r?.length ? r.map((x) => h('div', {}, hoursText([x]))) : h('span', { class: 'soft' }, r ? 'Not free' : 'No answer')); }),
+      h('td', { class: 'actions' }, h('button', { class: 'plain', 'aria-label': `Edit ${p.name}`, onclick: () => editPerson(p, dates, reload) }, 'Edit'),
         h('button', { class: 'plain', 'aria-label': `Remove ${p.name}`, onclick: attempt(async () => {
           if (!confirm(`Remove ${p.name} and their availability? This cannot be undone. Schedules already built keep their name until you rebuild and publish them.`)) return;
           await api('DELETE', `/people/${p.id}`); await reload(); toast(`${p.name} removed`);
         }) }, 'Remove')))));
   };
   draw();
-  main.replaceChildren(h('h1', {}, 'Students'), people.length ? h('section', { class: 'panel' },
+  main.replaceChildren(h('div', { class: 'head' }, h('h1', {}, 'Students'), weekPicker()),
+    weekdayOnly > 0 ? h('p', { class: 'notice' }, `${weekdayOnly} ${weekdayOnly === 1 ? 'person has' : 'people have'} availability by day of the week from an older import, which is no longer used. `, h('a', { href: '#import' }, 'Import a sheet with dates')) : '', people.length ? h('section', { class: 'panel' },
     h('div', { class: 'head' }, count, h('div', { class: 'row end' }, h('label', {}, 'Search', search), h('label', {}, 'Subteam', team))),
-    h('p', { class: 'soft' }, 'Usual weekly availability. Importing a spreadsheet replaces this list, including edits made here.'),
-    h('div', { class: 'scroll' }, h('table', { class: 'list people' }, h('thead', {}, h('tr', {}, ['Name', ...Object.values(DAY), ''].map((t) => h('th', { scope: 'col' }, t)))), body)))
+    h('p', { class: 'soft' }, 'Availability for this week. Importing a spreadsheet replaces the dates it contains, and removes anyone who is not in it.'),
+    h('div', { class: 'scroll' }, h('table', { class: 'list people' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Name'), dates.map((d) => h('th', { scope: 'col' }, fmt(d, { weekday: 'short' }), h('br'), fmt(d, { day: 'numeric', month: 'short' }))), h('th', { scope: 'col' }, ''))), body)))
     : h('div', { class: 'panel' }, h('p', {}, 'No one is on the list yet. ', h('a', { href: '#import' }, 'Import the availability spreadsheet'), '.')));
 }
 
-function editPerson(p, done) {
+function editPerson(p, dates, done) {
   const err = h('p', { class: 'error', role: 'alert' });
   const name = h('input', { value: p.name, required: true, maxLength: 100 }), email = h('input', { type: 'email', value: p.email });
   const teams = subteams.map((s) => [s.id, h('input', { type: 'checkbox', checked: p.subteams.some((x) => x.id === s.id) }), s.name]);
-  const days = Object.entries(DAY).map(([d, label]) => [d, h('input', { value: hoursText(p.availability.weekly[d]), maxLength: 300 }), label]);
-  const dates = h('div', { class: 'dates' });
-  const addDate = (date = '', hours = '') => {
-    const row = h('div', { class: 'row end' }, h('label', {}, 'Date', h('input', { type: 'date', value: date, required: true })),
-      h('label', {}, 'Free', h('input', { value: hours, maxLength: 300 })), h('button', { type: 'button', class: 'plain', onclick: () => row.remove() }, 'Remove date'));
-    dates.append(row);
-    return row;
-  };
-  for (const [d, r] of Object.entries(p.availability.dates).sort()) addDate(d, hoursText(r));
+  const days = dates.map((d) => [d, h('input', { value: hoursText(p.availability.dates[d]), maxLength: 300 })]);
   const save = h('button', { class: 'primary' }, 'Save changes');
   const dialog = h('dialog', { 'aria-labelledby': 'edit-title', onclose: () => dialog.remove() }, h('form', { onsubmit: async (e) => {
     e.preventDefault(); err.textContent = ''; save.disabled = true;
     try {
       const { notes } = await api('PUT', `/people/${p.id}`, {
         name: name.value, email: email.value, subteams: teams.filter(([, box]) => box.checked).map(([id]) => id),
-        weekly: Object.fromEntries(days.map(([d, input]) => [d, input.value])),
-        dates: [...dates.children].map((r) => { const [date, hours] = r.querySelectorAll('input'); return { date: date.value, hours: hours.value }; }),
+        dates: Object.fromEntries(days.map(([d, input]) => [d, input.value])),
       });
       dialog.close(); await done();
       toast(notes.length ? `Saved. ${notes.join('. ')}. Add am or pm if that is wrong.` : `${name.value.trim()} saved. Rebuild any schedule this affects.`);
@@ -332,10 +323,8 @@ function editPerson(p, done) {
   } }, h('h2', { id: 'edit-title' }, `Edit ${p.name}`),
   h('div', { class: 'fields' }, h('label', {}, 'Name', name), h('label', {}, 'Email (optional)', email)),
   h('fieldset', {}, h('legend', {}, 'Subteams'), teams.map(([, box, label]) => h('label', { class: 'check' }, box, label))),
-  h('fieldset', {}, h('legend', {}, 'Usual week'), h('p', { class: 'soft small' }, 'Write times like 3:30pm-6pm, with commas between several. “All day” and “after 4pm” work too. Leave a day blank if they are not free.'),
-    h('div', { class: 'fields' }, days.map(([, input, label]) => h('label', {}, label, input)))),
-  h('fieldset', {}, h('legend', {}, 'One-off dates'), h('p', { class: 'soft small' }, 'These replace the usual hours on that date. Leave “Free” blank if they are away.'), dates,
-    h('div', {}, h('button', { type: 'button', onclick: () => addDate().querySelector('input').focus() }, 'Add a date'))),
+  h('fieldset', {}, h('legend', {}, `Free in the week of ${fmt(dates[0], { day: 'numeric', month: 'long' })}`), h('p', { class: 'soft small' }, 'Write times like 3:30pm-6pm, with commas between several. “All day” and “after 4pm” work too. Leave a date blank if they are not free. To edit other dates, change the week on the Students tab.'),
+    h('div', { class: 'fields' }, days.map(([d, input]) => h('label', {}, shortDay(d), input)))),
   err, h('div', { class: 'row' }, save, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'))));
   document.body.append(dialog);
   dialog.showModal();
@@ -350,13 +339,19 @@ async function importPage(main, tab, current) {
     try {
       const r = await api('POST', '/roster', file.files[0]);
       form.reset();
-      out.replaceChildren(h('div', { class: 'notice' }, h('strong', {}, `${r.count} ${r.count === 1 ? 'person' : 'people'} imported${r.removed ? `, ${r.removed} removed` : ''}. `),
+      out.replaceChildren(h('div', { class: 'notice' }, h('strong', {}, `${r.count} ${r.count === 1 ? 'person' : 'people'} imported${r.removed ? `, ${r.removed} removed` : ''}, for ${r.dates.length === 1 ? shortDay(r.dates[0]) : `${r.dates.length} dates from ${shortDay(r.dates[0])} to ${shortDay(r.dates.at(-1))}`}. `),
         r.issues.length ? [`Check ${r.issues.length === 1 ? 'this' : `these ${r.issues.length} things`} in the spreadsheet:`, h('ul', {}, r.issues.map((i) => h('li', {}, i)))] : 'Everything in the file was read. ',
         h('a', { href: '#students' }, 'See everyone on the Students tab')));
     } catch (x) { err.textContent = x.message; }
-  } }, h('label', {}, 'Excel workbook (.xlsx)', file), h('button', { class: 'primary' }, 'Import'), h('a', { class: 'button', href: '/api/template.xlsx' }, 'Download template'));
-  main.replaceChildren(h('h1', {}, 'Import'), h('section', { class: 'panel' }, h('h2', {}, 'Import availability from Excel'),
-    h('p', { class: 'soft' }, 'Each import replaces everyone on the Students tab, including edits made there, so include the whole team. Schedules that are already built stay as they are until you rebuild them.'), form, err), out);
+  } }, h('label', {}, 'Excel workbook (.xlsx)', file), h('button', { class: 'primary' }, 'Import'));
+  const from = h('input', { type: 'date', value: thisMonday(), required: true });
+  const weeks = h('select', {}, options([['1', '1 week'], ['2', '2 weeks'], ['3', '3 weeks'], ['4', '4 weeks']], '1'));
+  const sheet = h('form', { class: 'row end', onsubmit: (e) => { e.preventDefault(); location.href = `/api/template.xlsx?from=${from.value}&weeks=${weeks.value}`; } },
+    h('label', {}, 'First date', from), h('label', {}, 'Covers', weeks), h('button', {}, 'Download sheet'));
+  main.replaceChildren(h('h1', {}, 'Import'), h('section', { class: 'panel' }, h('h2', {}, '1. Get a sheet to fill in'),
+    h('p', { class: 'soft' }, 'It has a column for each date, and already lists everyone on the Students tab with any hours they have given. You can also use your own sheet with dates as headings.'), sheet),
+  h('section', { class: 'panel' }, h('h2', {}, '2. Import it'),
+    h('p', { class: 'soft' }, 'Dates in the file replace what was there before, and other dates are kept. Anyone who is not in the file is removed, so include the whole team. Schedules that are already built stay as they are until you rebuild them.'), form, err), out);
 }
 
 /* ---------- access ---------- */

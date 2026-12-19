@@ -107,10 +107,9 @@ table { border-collapse: separate; border-spacing: 0; width: 100%; }
 .people td { font-size: .875rem; white-space: nowrap; }
 dialog { width: min(680px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 1.5rem; background: var(--panel); color: var(--ink); }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
-dialog form, fieldset, .dates { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+dialog form, fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; gap: .6rem; }
 legend { padding: 0; margin-bottom: .6rem; font-weight: 700; }
-.dates:empty { display: none; }
 .fields { display: grid; gap: .75rem 1rem; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
 .check { display: flex; align-items: center; gap: .6rem; font-weight: 400; font-size: 1rem; min-height: 32px; }
 .check input { width: 20px; height: 20px; min-height: 0; accent-color: var(--red); }
