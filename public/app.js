@@ -39,8 +39,6 @@ function toast(msg) {
 }
 const attempt = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
 
-const toMin = (v) => { const [hh, mm] = v.split(':').map(Number); return hh * 60 + mm; };
-const toInput = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const clock = (m) => { if (m === 1440) return 'midnight'; const hr = Math.floor(m / 60) % 24; return `${hr % 12 || 12}${m % 60 ? ':' + String(m % 60).padStart(2, '0') : ''}${hr < 12 ? 'am' : 'pm'}`; };
 const span = (s) => `${clock(s.start)} – ${clock(s.end)}`;
 const utc = (d) => new Date(d + 'T00:00:00Z');
@@ -54,7 +52,10 @@ function thisMonday() {
   return addDays(today.toISOString().slice(0, 10), i > 4 ? 7 - i : -i);
 }
 const teamName = (id) => subteams.find((s) => s.id === id)?.name ?? '';
-const names = (list) => list.map((p) => p.name + (p.leader ? ' (leader)' : '')).join(', ');
+const names = (list) => list.map((p) => {
+  const notes = [p.leader && 'leader', p.until && `until ${clock(p.until)}`].filter(Boolean);
+  return p.name + (notes.length ? ` (${notes.join(', ')})` : '');
+}).join(', ');
 const options = (list, selected) => list.map(([value, label]) => h('option', { value, selected: value === selected }, label));
 const teamOptions = (selected) => options([['', 'Choose a subteam'], ...subteams.map((s) => [s.id, s.name])], selected ?? '');
 
@@ -168,18 +169,12 @@ async function teamPage(main, tab, current) {
     const c = data.criteria;
     const everyone = data.people.length;
     const body = c.shifts.map((s, i) => {
-      const commit = () => {
-        const a = document.querySelector(`[data-key="s${i}"]`).value, b = document.querySelector(`[data-key="e${i}"]`).value;
-        if (!a || !b) return;
-        const start = toMin(a), end = toMin(b) || 1440;
-        if (start === s.start && end === s.end) return;
-        if (start >= end) return toast('The shift must end after it starts. That time has not been saved.');
-        Object.assign(s, { start, end }); save();
-      };
+      // Each shift time can be used once, so leave out the ones on other rows.
+      const free = data.shiftTimes.filter((t) => t.start === s.start || !c.shifts.some((x) => x.start === t.start));
       return h('tr', {},
         h('th', { scope: 'row' }, h('div', { class: 'times' },
-          h('input', { type: 'time', value: toInput(s.start), 'aria-label': `Shift ${i + 1} start`, 'data-key': `s${i}`, onblur: commit }), '–',
-          h('input', { type: 'time', value: toInput(s.end), 'aria-label': `Shift ${i + 1} end`, 'data-key': `e${i}`, onblur: commit }),
+          h('select', { 'aria-label': `Shift time ${i + 1}`, 'data-key': `s${i}`, onchange: (e) => { const { start, end } = data.shiftTimes.find((t) => t.start === +e.target.value); Object.assign(s, { start, end }); save(); } },
+            options(free.map((t) => [String(t.start), span(t)]), String(s.start))),
           c.shifts.length > 1 && h('button', { class: 'plain', 'aria-label': `Remove shift ${span(s)}`, title: 'Remove shift', onclick: () => { c.shifts.splice(i, 1); save(); } }, '×'))),
         data.dates.map((d) => {
           const on = s.dates.includes(d);
@@ -202,11 +197,12 @@ async function teamPage(main, tab, current) {
           h('output', {}, c.days),
           h('button', { 'aria-label': 'More days', 'data-key': 'more', disabled: c.days >= 7, onclick: () => { c.days++; save(); } }, '+')))),
       data.copiedFrom && h('p', { class: 'soft small' }, `These times were carried over from the week of ${fmt(data.copiedFrom, { day: 'numeric', month: 'long' })}.`),
-      h('p', { class: 'soft' }, 'Set the possible shift times down the side, then select the days each one could run. Numbers show how many people are free for the whole shift. The schedule uses the times when the most people can come.'),
+      data.adjusted && h('p', { class: 'notice' }, 'This week was set up with custom times. They have been changed to the closest set shifts, so check them before you build.'),
+      h('p', { class: 'soft' }, 'Choose the possible shift times down the side, then select the days each one could run. Numbers show how many people can come. They must be free for the whole shift, except that 4pm – 8pm only needs them until 6pm. The schedule uses the times when the most people can come.'),
       h('div', { class: 'scroll' }, h('table', { class: 'grid' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Shift times'), data.dates.map((d) => h('th', { scope: 'col' }, fmt(d, { weekday: 'short' }), h('br'), fmt(d, { day: 'numeric', month: 'short' }))))), h('tbody', {}, body))),
       h('div', { class: 'head' },
-        h('button', { disabled: c.shifts.length >= 6, onclick: () => { const l = c.shifts.at(-1); c.shifts.push({ start: l.start, end: l.end, dates: [] }); save(); } }, 'Add shift time'),
+        h('button', { disabled: c.shifts.length >= data.shiftTimes.length, onclick: () => { const { start, end } = data.shiftTimes.find((t) => !c.shifts.some((x) => x.start === t.start)); c.shifts.push({ start, end, dates: [] }); save(); } }, 'Add shift time'),
         h('button', { class: 'primary', 'data-key': 'build', onclick: act('build', 'Schedule built') }, data.draft ? 'Rebuild schedule' : 'Build schedule')));
   }
 
@@ -235,7 +231,7 @@ async function teamPage(main, tab, current) {
   function draw() {
     // Redrawing between press and release would swallow the click, so wait for the release.
     if (pointerDown) { redraw = () => current() && draw(); return; }
-    const active = document.activeElement, key = active?.dataset?.key, typing = active?.type === 'time' ? active.value : null;
+    const active = document.activeElement, key = active?.dataset?.key;
     const scroll = main.querySelector('.scroll')?.scrollLeft ?? 0;
     const head = h('div', { class: 'head' }, h('h1', {}, tab.name), weekPicker());
     if (!data.canEdit) {
@@ -250,7 +246,7 @@ async function teamPage(main, tab, current) {
       data.people.length ? lead : h('p', { class: 'notice' }, 'This subteam has no people yet. ', full ? h('a', { href: '#import' }, 'Import the availability spreadsheet') : 'Ask a captain or mentor to import the availability spreadsheet.'),
       grid(), result()].filter(Boolean));
     main.querySelector('.scroll').scrollLeft = scroll;
-    if (key) { const el = main.querySelector(`[data-key="${key}"]`); if (el) { if (typing) el.value = typing; el.focus({ preventScroll: true }); } }
+    if (key) { const el = main.querySelector(`[data-key="${key}"]`); el?.focus({ preventScroll: true }); }
   }
   draw();
 }
@@ -259,7 +255,7 @@ async function teamPage(main, tab, current) {
 async function weekPage(main, tab, current) {
   const { dates, sessions } = await api('GET', `/week/${week}`);
   if (!current()) return;
-  main.replaceChildren(h('div', { class: 'head' }, h('h1', {}, 'Whole team'), weekPicker()),
+  main.replaceChildren(h('div', { class: 'head' }, h('h1', {}, 'Whole team'), h('div', { class: 'row' }, weekPicker(), sessions.length > 0 && h('a', { class: 'button', href: `/api/week/${week}/pdf` }, 'Download PDF'))),
     ...(sessions.length ? dates.filter((d) => sessions.some((s) => s.date === d)).map((d) => h('section', { class: 'panel' },
       h('h2', {}, fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })),
       h('div', { class: 'scroll' }, h('table', { class: 'list wide' },
@@ -323,7 +319,7 @@ function editPerson(p, dates, done) {
   } }, h('h2', { id: 'edit-title' }, `Edit ${p.name}`),
   h('div', { class: 'fields' }, h('label', {}, 'Name', name), h('label', {}, 'Email (optional)', email)),
   h('fieldset', {}, h('legend', {}, 'Subteams'), teams.map(([, box, label]) => h('label', { class: 'check' }, box, label))),
-  h('fieldset', {}, h('legend', {}, `Free in the week of ${fmt(dates[0], { day: 'numeric', month: 'long' })}`), h('p', { class: 'soft small' }, 'Write times like 3:30pm-6pm, with commas between several. “All day” and “after 4pm” work too. Leave a date blank if they are not free. To edit other dates, change the week on the Students tab.'),
+  h('fieldset', {}, h('legend', {}, `Free in the week of ${fmt(dates[0], { day: 'numeric', month: 'long' })}`), h('p', { class: 'soft small' }, 'Shifts are 8:30am-1pm, noon-4pm and 4pm-8pm. People must be free for the whole shift, except that 4pm-8pm only needs them until 6pm. Write times like 4pm-8pm, with commas between several. “All day” and “after 4pm” work too. Leave a date blank if they are not free. To edit other dates, change the week on the Students tab.'),
     h('div', { class: 'fields' }, days.map(([d, input]) => h('label', {}, shortDay(d), input)))),
   err, h('div', { class: 'row' }, save, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'))));
   document.body.append(dialog);
