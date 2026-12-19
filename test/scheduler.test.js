@@ -81,6 +81,9 @@ test('matches subteam names, including the misspellings in the brief', () => {
   assert.deepEqual(parseSubteams('Eletrical and Control Systems / strategy').ids, ['electrical', 'strategy']);
   assert.deepEqual(parseSubteams('Mechanical').unknown, ['Mechanical']);
 });
+test('the set shifts can be written the short way', () => {
+  assert.deepEqual(['8:30-1', '12-4', '4-8'].map((s) => parseAvailability(s)), [[510, 780], [720, 960], [960, 1200]].map((r) => ({ ranges: [r], bad: [], guesses: [] })));
+});
 test('reads the ways people write dates', () => {
   const today = new Date('2026-12-19T12:00:00Z');
   for (const t of ['21/12/2026', '21.12.26', '2026-12-21', 'mon 21/12/2026', 'monday 21 december', '21 dec 2026', '21-dec-26', '21st dec', 'dec 21', 'december 21, 2026', '21/12']) assert.deepEqual(parseDateHeading(t, today), { date: MON }, t);

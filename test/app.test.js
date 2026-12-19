@@ -57,7 +57,7 @@ test('roles: what each level can and cannot do', async (t) => {
     assert.equal((await c('POST', PATH.replace('software', 'strategy') + '/build')).status, 403);
     assert.equal((await c('PUT', '/api/people/1', {})).status, 403); assert.equal((await c('DELETE', '/api/people/1')).status, 403);
   }
-  const ok = { days: 1, shifts: [{ start: 930, end: 1080, dates: [MON] }] };
+  const ok = { days: 1, shifts: [{ start: 960, end: 1200, dates: [MON] }] };
   assert.equal((await leader('PUT', PATH, ok)).status, 200);
   for (const [m, u] of [['PUT', PATH], ['POST', PATH + '/build'], ['POST', PATH + '/publish']]) assert.equal((await member(m, u, ok)).status, 403);
   for (const u of ['/api/access', PATH]) assert.equal((await client()('GET', u)).status, 401);
@@ -100,10 +100,10 @@ test('accounts: last full account kept, reset signs out, cross-site writes block
 test('full flow: import, criteria, build, publish, student view, next week', async (t) => {
   const { cap, invite } = await start(t);
   const { c: member } = await invite('member', { subteam: 'software' });
-  const rows = [HEAD, ['Lee', 'lee@x.org', 'Software and AI', 'Yes', '', '3pm-6pm', '3pm-6pm'], ['Ana', '', 'Software and AI', '', '3pm-6pm', '3pm-6pm', ''], ['Bo', '', 'Software and AI; Strategy', 'Strategy', '3pm-6pm', 'sometimes', '3pm-6pm']];
+  const rows = [HEAD, ['Lee', 'lee@x.org', 'Software and AI', 'Yes', '', '3pm-8pm', '3pm-8pm'], ['Ana', '', 'Software and AI', '', '3pm-8pm', '3pm-8pm', ''], ['Bo', '', 'Software and AI; Strategy', 'Strategy', '3pm-8pm', 'sometimes', '3pm-8pm']];
   const imp = (await cap('POST', '/api/roster', await sheet(rows))).body;
   assert.equal(imp.count, 3); assert.equal(imp.issues.length, 1); assert.match(imp.issues[0], /^F4: “sometimes”/);
-  const c = { days: 2, shifts: [{ start: 930, end: 1080, dates: [MON, TUE, '2026-12-23'] }] };
+  const c = { days: 2, shifts: [{ start: 960, end: 1200, dates: [MON, TUE, '2026-12-23'] }] };
   await cap('PUT', PATH, c);
   let v = (await cap('POST', PATH + '/build')).body;
   // Monday: Ana, Bo. Tuesday: Lee, Ana. Wednesday: Lee, Bo. All tie, so the earliest pair that reaches everyone wins.
@@ -115,16 +115,16 @@ test('full flow: import, criteria, build, publish, student view, next week', asy
   assert.equal(seen.published.sessions.length, 2); assert.ok(!JSON.stringify(seen).includes('absent') && !seen.people);
   // Booking Bo with Strategy on Monday removes Bo from Software's count and flags Software as out of date.
   const strat = PATH.replace('software', 'strategy');
-  await cap('PUT', strat, { days: 1, shifts: [{ start: 930, end: 1080, dates: [MON] }] });
+  await cap('PUT', strat, { days: 1, shifts: [{ start: 960, end: 1200, dates: [MON] }] });
   assert.equal((await cap('POST', strat + '/build')).status, 400); // already booked with Software then
-  await cap('PUT', strat, { days: 1, shifts: [{ start: 930, end: 1080, dates: ['2026-12-23'] }] });
+  await cap('PUT', strat, { days: 1, shifts: [{ start: 960, end: 1200, dates: ['2026-12-23'] }] });
   assert.equal((await cap('POST', strat + '/build')).status, 200);
   v = (await cap('GET', PATH)).body; assert.equal(v.stale, true);
   v = (await cap('POST', PATH + '/build')).body; assert.equal(v.stale, false); assert.equal(v.unpublished, false);
   const next = (await cap('GET', PATH.replace(MON, '2026-12-28'))).body;
   assert.deepEqual(next.criteria.shifts[0].dates, ['2026-12-28', '2026-12-29', '2026-12-30']); assert.equal(next.draft, null);
   // No one free at all is an error, not an empty shift.
-  await cap('PUT', PATH, { days: 1, shifts: [{ start: 60, end: 120, dates: [MON] }] });
+  await cap('PUT', PATH, { days: 1, shifts: [{ start: 510, end: 780, dates: [MON] }] });
   assert.equal((await cap('POST', PATH + '/build')).status, 400);
 });
 test('rejects bad files and bad criteria without touching the roster', async (t) => {
@@ -132,7 +132,7 @@ test('rejects bad files and bad criteria without touching the roster', async (t)
   await cap('POST', '/api/roster', await sheet([HEAD, ['Lee', '', 'Strategy', 'Yes', 'all day']]));
   for (const b of [Buffer.from('junk'), await sheet([['a', 'b']]), await sheet([HEAD])]) assert.equal((await cap('POST', '/api/roster', b)).status, 400);
   assert.equal((await cap('GET', '/api/roster')).body.people.length, 1);
-  for (const b of [{ days: 0, shifts: [] }, { days: 8, shifts: [{ start: 1, end: 2, dates: [] }] }, { days: 1, shifts: [{ start: 5, end: 5, dates: [] }] }, { days: 1, shifts: [] }]) assert.equal((await cap('PUT', PATH, b)).status, 400);
+  for (const b of [{ days: 0, shifts: [] }, { days: 8, shifts: [{ start: 1, end: 2, dates: [] }] }, { days: 1, shifts: [{ start: 5, end: 5, dates: [] }] }, { days: 1, shifts: [] }, { days: 1, shifts: [{ start: 930, end: 1080, dates: [MON] }] }, { days: 1, shifts: [{ start: 960, end: 1200, dates: [] }, { start: 960, end: 1200, dates: [] }] }]) assert.equal((await cap('PUT', PATH, b)).status, 400);
   assert.equal((await cap('GET', PATH.replace(MON, TUE))).status, 404);
 });
 test('date headings, split names and typed dates', async (t) => {
@@ -152,7 +152,7 @@ test('two people racing for one single-use link: only one gets in', async (t) =>
 test('backup restores a lost roster and schedule, and junk changes nothing', async (t) => {
   const a = await start(t), b = await start(t);
   await a.cap('POST', '/api/roster', await sheet([HEAD, ['Lee', '', 'Software and AI', 'Yes', 'all day'], ['Ana', '', 'Software and AI', '', 'all day']]));
-  await a.cap('PUT', PATH, { days: 1, shifts: [{ start: 930, end: 1080, dates: [MON] }] });
+  await a.cap('PUT', PATH, { days: 1, shifts: [{ start: 960, end: 1200, dates: [MON] }] });
   await a.cap('POST', PATH + '/build'); await a.cap('POST', PATH + '/publish');
   const { body: file } = await a.cap('GET', '/api/backup');
   assert.ok(!/password|cap@x/.test(JSON.stringify(file)));
@@ -167,8 +167,8 @@ test('backup restores a lost roster and schedule, and junk changes nothing', asy
 test('schedules saved under the old leader rule still open', async (t) => {
   const { db, cap, invite } = await start(t);
   const { c: member } = await invite('member', { subteam: 'software' });
-  const old = JSON.stringify({ fingerprint: 'x', shortBy: 0, missed: [], sessions: [{ date: MON, start: 930, end: 1080, leader: { id: 1, name: 'Lee' }, attending: [{ id: 2, name: 'Ana' }], absent: [] }] });
-  await db.all('INSERT INTO weeks VALUES (?, ?, ?, ?, ?)', 'software', MON, JSON.stringify({ days: 1, shifts: [{ start: 930, end: 1080, dates: [MON] }] }), old, old);
+  const old = JSON.stringify({ fingerprint: 'x', shortBy: 0, missed: [], sessions: [{ date: MON, start: 960, end: 1200, leader: { id: 1, name: 'Lee' }, attending: [{ id: 2, name: 'Ana' }], absent: [] }] });
+  await db.all('INSERT INTO weeks VALUES (?, ?, ?, ?, ?)', 'software', MON, JSON.stringify({ days: 1, shifts: [{ start: 960, end: 1200, dates: [MON] }] }), old, old);
   for (const c of [cap, member]) assert.deepEqual((await c('GET', PATH)).body.published.sessions[0].attending, [{ id: 1, name: 'Lee', leader: true }, { id: 2, name: 'Ana' }]);
   assert.equal((await cap('GET', `/api/week/${MON}`)).body.sessions[0].attending.length, 2);
   assert.equal((await cap('POST', '/api/restore', Buffer.from(JSON.stringify({ ...(await cap('GET', '/api/backup')).body })))).status, 200);
@@ -189,10 +189,10 @@ test('up to two leaders per subteam, from the spreadsheet or chosen by hand', as
 });
 test('editing and removing a person', async (t) => {
   const { cap } = await start(t);
-  await cap('POST', '/api/roster', await sheet([HEAD, ['Lee', 'lee@x.org', 'Software and AI', 'Yes', '3pm-6pm'], ['Ana', '', 'Software and AI', '', '3pm-6pm']]));
+  await cap('POST', '/api/roster', await sheet([HEAD, ['Lee', 'lee@x.org', 'Software and AI', 'Yes', '3pm-8pm'], ['Ana', '', 'Software and AI', '', '3pm-8pm']]));
   const list = async () => (await cap('GET', '/api/roster')).body.people;
   const [ana, lee] = await list();
-  await cap('PUT', PATH, { days: 1, shifts: [{ start: 930, end: 1080, dates: [MON, TUE] }] }); await cap('POST', PATH + '/build');
+  await cap('PUT', PATH, { days: 1, shifts: [{ start: 960, end: 1200, dates: [MON, TUE] }] }); await cap('POST', PATH + '/build');
   const body = { name: ' Lee  Ng ', email: 'lee@x.org', subteams: ['software', 'strategy'], dates: { [MON]: '', [TUE]: '3pm-6pm, 7pm-midnight', '2026-12-23': '7-9', '2026-12-24': '' } };
   const saved = await cap('PUT', `/api/people/${lee.id}`, body);
   assert.equal(saved.status, 200); assert.equal(saved.body.notes.length, 1);
@@ -229,7 +229,7 @@ test('weekday headings are refused, and old weekday data is flagged and dropped'
   assert.equal(bad.status, 400); assert.match(bad.body.error, /days of the week/);
   await db.batch([['INSERT INTO people (key, name, email, availability) VALUES (?, ?, ?, ?)', 'name:ana', 'Ana', '', JSON.stringify({ weekly: { mon: [[0, 1440]] }, dates: {} })], ["INSERT INTO memberships VALUES (1, 'strategy', 0)"]]);
   const S = PATH.replace('software', 'strategy');
-  const v = (await cap('PUT', S, { days: 1, shifts: [{ start: 930, end: 1080, dates: [MON] }] })).body;
+  const v = (await cap('PUT', S, { days: 1, shifts: [{ start: 960, end: 1200, dates: [MON] }] })).body;
   assert.deepEqual([v.options[0].attending, v.options[0].noData], [[], true]);
   assert.equal((await cap('GET', '/api/roster')).body.weekdayOnly, 1);
   assert.equal((await cap('POST', '/api/restore', Buffer.from(JSON.stringify((await cap('GET', '/api/backup')).body)))).status, 200);
@@ -237,4 +237,42 @@ test('weekday headings are refused, and old weekday data is flagged and dropped'
   assert.equal(mixed.body.issues.length, 2);
   assert.equal((await cap('GET', '/api/roster')).body.weekdayOnly, 0);
   assert.equal((await db.get('SELECT availability a FROM people')).a, JSON.stringify({ dates: { [MON]: [[960, 1080]] } }));
+});
+test('weeks saved with custom times move to the closest set shift', async (t) => {
+  const { db, cap } = await start(t);
+  await cap('POST', '/api/roster', await sheet([HEAD, ['Lee', '', 'Software and AI', 'Yes', 'all day', 'all day']]));
+  const old = { days: 1, shifts: [{ start: 930, end: 1080, dates: [TUE] }, { start: 1020, end: 1140, dates: [MON, TUE] }, { start: 360, end: 420, dates: [MON] }] };
+  await db.all('INSERT INTO weeks (subteam, week, criteria) VALUES (?, ?, ?)', 'software', MON, JSON.stringify(old));
+  const fixed = [{ start: 960, end: 1200, dates: [MON, TUE] }, { start: 510, end: 780, dates: [MON] }];
+  let v = (await cap('GET', PATH)).body; assert.equal(v.adjusted, true); assert.deepEqual(v.criteria.shifts, fixed);
+  assert.equal((await cap('GET', PATH.replace(MON, '2026-12-28'))).body.adjusted, true);
+  assert.equal((await cap('POST', '/api/restore', Buffer.from(JSON.stringify((await cap('GET', '/api/backup')).body)))).status, 200);
+  v = (await cap('POST', PATH + '/build')).body;
+  assert.deepEqual([v.adjusted, v.stale, v.criteria.shifts], [false, false, fixed]);
+});
+test('whole-team PDF', async (t) => {
+  const { cap, invite, client } = await start(t);
+  const url = `/api/week/${MON}/pdf`;
+  const pages = (b) => b.toString('latin1').match(/\/Type \/Page\b/g).length;
+  const empty = await cap('GET', url);
+  assert.equal(empty.status, 200); assert.equal(empty.body.subarray(0, 5).toString(), '%PDF-'); assert.equal(pages(empty.body), 1);
+  await cap('POST', '/api/roster', await sheet([HEAD, ...Array.from({ length: 200 }, (_, i) => ['Person ' + i + (i % 9 ? '' : ' Łukasz Nguyễn'), '', 'Strategy', '', 'all day'])]));
+  const S = PATH.replace('software', 'strategy');
+  await cap('PUT', S, { days: 1, shifts: [{ start: 960, end: 1200, dates: [MON] }] }); await cap('POST', S + '/build');
+  assert.ok(pages((await cap('GET', url)).body) > 1);
+  assert.equal((await cap('GET', url.replace(MON, TUE))).status, 404);
+  const { c: leader } = await invite('leader', { subteam: 'software' });
+  assert.equal((await leader('GET', url)).status, 403); assert.equal((await client()('GET', url)).status, 401);
+});
+test('free until 6pm is enough for 4pm-8pm, and only for that shift', async (t) => {
+  const { cap } = await start(t);
+  const row = (n, hours) => [n, '', 'Software and AI', n === 'Early' ? 'Yes' : '', hours];
+  await cap('POST', '/api/roster', await sheet([HEAD, row('All', '4-8'), row('Early', '3:30pm-6pm'), row('Seven', '4pm-7pm'), row('Tooshort', '4pm-5:30pm'), row('Late', '5pm-8pm'), row('Split', '4pm-6pm, 7pm-9pm'), row('Morning', '8:30am-12pm')]));
+  const put = (start, end) => cap('PUT', PATH, { days: 1, shifts: [{ start, end, dates: [MON] }] });
+  await put(960, 1200);
+  const { draft, stale } = (await cap('POST', PATH + '/build')).body;
+  assert.equal(stale, false);
+  assert.deepEqual(draft.sessions[0].attending.map((a) => [a.name, a.until, a.leader]), [['All', undefined, undefined], ['Early', 1080, true], ['Seven', 1140, undefined], ['Split', 1080, undefined]]);
+  assert.deepEqual((await put(510, 780)).body.options[0].attending, []);
+  assert.deepEqual((await put(720, 960)).body.options[0].attending, []);
 });
