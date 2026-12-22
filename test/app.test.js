@@ -124,7 +124,7 @@ test('full flow: import, criteria, build, publish, student view, next week', asy
   const next = (await cap('GET', PATH.replace(MON, '2026-12-28'))).body;
   assert.deepEqual(next.criteria.shifts[0].dates, ['2026-12-28', '2026-12-29', '2026-12-30']); assert.equal(next.draft, null);
   // No one free at all is an error, not an empty shift.
-  await cap('PUT', PATH, { days: 1, shifts: [{ start: 510, end: 780, dates: [MON] }] });
+  await cap('PUT', PATH, { days: 1, shifts: [{ start: 510, end: 720, dates: [MON] }] });
   assert.equal((await cap('POST', PATH + '/build')).status, 400);
 });
 test('rejects bad files and bad criteria without touching the roster', async (t) => {
@@ -243,7 +243,7 @@ test('weeks saved with custom times move to the closest set shift', async (t) =>
   await cap('POST', '/api/roster', await sheet([HEAD, ['Lee', '', 'Software and AI', 'Yes', 'all day', 'all day']]));
   const old = { days: 1, shifts: [{ start: 930, end: 1080, dates: [TUE] }, { start: 1020, end: 1140, dates: [MON, TUE] }, { start: 360, end: 420, dates: [MON] }] };
   await db.all('INSERT INTO weeks (subteam, week, criteria) VALUES (?, ?, ?)', 'software', MON, JSON.stringify(old));
-  const fixed = [{ start: 960, end: 1200, dates: [MON, TUE] }, { start: 510, end: 780, dates: [MON] }];
+  const fixed = [{ start: 960, end: 1200, dates: [MON, TUE] }, { start: 510, end: 720, dates: [MON] }];
   let v = (await cap('GET', PATH)).body; assert.equal(v.adjusted, true); assert.deepEqual(v.criteria.shifts, fixed);
   assert.equal((await cap('GET', PATH.replace(MON, '2026-12-28'))).body.adjusted, true);
   assert.equal((await cap('POST', '/api/restore', Buffer.from(JSON.stringify((await cap('GET', '/api/backup')).body)))).status, 200);
@@ -264,15 +264,83 @@ test('whole-team PDF', async (t) => {
   const { c: leader } = await invite('leader', { subteam: 'software' });
   assert.equal((await leader('GET', url)).status, 403); assert.equal((await client()('GET', url)).status, 401);
 });
-test('free until 6pm is enough for 4pm-8pm, and only for that shift', async (t) => {
+test('people must be free for the whole shift, but 1pm is early enough for noon-4pm', async (t) => {
   const { cap } = await start(t);
-  const row = (n, hours) => [n, '', 'Software and AI', n === 'Early' ? 'Yes' : '', hours];
-  await cap('POST', '/api/roster', await sheet([HEAD, row('All', '4-8'), row('Early', '3:30pm-6pm'), row('Seven', '4pm-7pm'), row('Tooshort', '4pm-5:30pm'), row('Late', '5pm-8pm'), row('Split', '4pm-6pm, 7pm-9pm'), row('Morning', '8:30am-12pm')]));
-  const put = (start, end) => cap('PUT', PATH, { days: 1, shifts: [{ start, end, dates: [MON] }] });
-  await put(960, 1200);
-  const { draft, stale } = (await cap('POST', PATH + '/build')).body;
-  assert.equal(stale, false);
-  assert.deepEqual(draft.sessions[0].attending.map((a) => [a.name, a.until, a.leader]), [['All', undefined, undefined], ['Early', 1080, true], ['Seven', 1140, undefined], ['Split', 1080, undefined]]);
-  assert.deepEqual((await put(510, 780)).body.options[0].attending, []);
-  assert.deepEqual((await put(720, 960)).body.options[0].attending, []);
+  const row = (n, hours) => [n, '', 'Software and AI', '', hours];
+  const imp = await cap('POST', '/api/roster', await sheet([HEAD, row('Both', '8:30-12, 1-8'), row('Early', '3:30pm-6pm'), row('Half', '1:30pm-8pm'), row('Morning', '8:30am-12pm'), row('Noon', '12-4')]));
+  assert.deepEqual(imp.body.issues, []);
+  const free = async (start, end) => { const v = (await cap('PUT', PATH, { days: 1, shifts: [{ start, end, dates: [MON] }] })).body; return v.options[0].attending.map((id) => v.people.find((p) => p.id === id).name); };
+  assert.deepEqual(await free(510, 720), ['Both', 'Morning']);
+  assert.deepEqual(await free(720, 960), ['Both', 'Noon']);
+  assert.deepEqual(await free(960, 1200), ['Both', 'Half']);
+});
+test('deleting a draft keeps what is published', async (t) => {
+  const { cap, invite } = await start(t);
+  const { c: member } = await invite('member', { subteam: 'software' }), { c: leader } = await invite('leader', { subteam: 'software' }), { c: other } = await invite('leader', { subteam: 'strategy', email: 'o@x.org' });
+  await cap('POST', '/api/roster', await sheet([HEAD, ['Lee', '', 'Software and AI; Strategy', '', 'all day', 'all day']]));
+  const crit = (d) => cap('PUT', PATH, { days: 1, shifts: [{ start: 960, end: 1200, dates: [d] }] }), week = async () => (await cap('GET', `/api/week/${MON}`)).body.sessions;
+  await crit(MON); await leader('POST', PATH + '/build');
+  for (const c of [member, other]) assert.equal((await c('DELETE', PATH + '/draft')).status, 403);
+  let v = (await leader('DELETE', PATH + '/draft')).body;
+  assert.deepEqual([v.draft, v.published, v.unpublished, v.criteria.shifts[0].dates], [null, null, false, [MON]]); assert.deepEqual(await week(), []);
+  assert.equal((await leader('POST', PATH + '/publish')).status, 400);
+  await leader('POST', PATH + '/build'); await leader('POST', PATH + '/publish');
+  await crit(TUE); await leader('POST', PATH + '/build');
+  assert.equal((await week())[0].date, TUE);
+  v = (await leader('DELETE', PATH + '/draft')).body; assert.equal(v.draft, null);
+  assert.deepEqual((await week()).map((s) => [s.date, s.published]), [[MON, true]]);
+  assert.equal((await member('GET', PATH)).body.published.sessions[0].date, MON);
+  // The published shift still counts as a booking for the other subteam.
+  const strat = PATH.replace('software', 'strategy');
+  assert.deepEqual((await cap('PUT', strat, { days: 1, shifts: [{ start: 960, end: 1200, dates: [MON] }] })).body.options[0].attending, []);
+  assert.equal((await cap('POST', '/api/restore', Buffer.from(JSON.stringify((await cap('GET', '/api/backup')).body)))).status, 200);
+});
+test('one sign-up link: students match by email and change only their own availability', async (t) => {
+  const { cap, client, invite } = await start(t);
+  await cap('POST', '/api/roster', await sheet([HEAD, ['Lee', 'Lee@x.org', 'Software and AI; Strategy', 'Yes', '3pm-8pm'], ['Ana', 'ana@x.org', 'Mechanical Design', '', 'all day'], ['Bo', '', 'Strategy', '', '']]));
+  const access = (await cap('GET', '/api/access')).body, path = (link) => '/api' + new URL(link).pathname;
+  assert.equal((await cap('GET', '/api/access')).body.signup, access.signup); assert.deepEqual(access.noEmail, ['Bo']);
+  const url = path(access.signup), sign = async (body, u = url) => { const c = client(); return { c, r: await c('POST', u, { password: PW, ...body }) }; };
+  for (const email of ['stranger@x.org', 'name:bo', '', 'Bo']) assert.equal((await sign({ email })).r.status, 400, email);
+  assert.equal((await sign({ email: 'lee@x.org', password: 'short' })).r.status, 400);
+  assert.equal((await sign({ email: 'lee@x.org' }, '/api/signup/wrong')).r.status, 404);
+  const { c: lee, r } = await sign({ email: ' LEE@x.org ', role: 'captain', name: 'Hacker', subteam: 'design' });
+  assert.equal(r.status, 200);
+  const { user, full } = (await lee('GET', '/api/me')).body;
+  assert.deepEqual([user.name, user.role, user.subteams, full], ['Lee', 'member', ['software', 'strategy'], false]);
+  assert.equal((await sign({ email: 'lee@x.org' })).r.status, 400);
+  assert.equal((await lee('GET', PATH)).status, 200); assert.equal((await lee('GET', PATH.replace('software', 'design'))).status, 403);
+  assert.equal((await lee('PUT', PATH, {})).status, 403); assert.equal((await lee('POST', '/api/signup-link')).status, 403);
+  // Dates are relative to today, because past ones are locked.
+  const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10), put = async (c, date, ranges, extra) => (await c('PUT', '/api/my/availability', { date, ranges, ...extra })).status;
+  const ana = async () => (await cap('GET', '/api/roster')).body.people.find((p) => p.name === 'Ana'), before = await ana();
+  assert.equal(await put(lee, day(3), [[780, 1200], [510, 720]], { id: before.id, personId: before.id }), 200);
+  assert.equal(await put(lee, day(4), []), 200);
+  const { dates } = (await lee('GET', '/api/my/availability')).body;
+  assert.deepEqual([dates[day(3)], dates[day(4)], dates[MON]], [[[510, 720], [780, 1200]], [], [[900, 1200]]]);
+  assert.deepEqual(await ana(), before);
+  for (const [d, x] of [[day(-5), []], [day(400), []], ['x', []], [day(1), null], [day(1), [[5, 5]]], [day(1), [[0, 1441]]], [day(1), [['a', 2]]]]) assert.equal(await put(lee, d, x), 400);
+  assert.equal(await put(client(), day(1), []), 401);
+  const { c: outsider } = await invite('member', { subteam: 'software' });
+  assert.equal(await put(outsider, day(1), []), 403); assert.equal((await outsider('GET', '/api/my/availability')).body.listed, false);
+  // Students from the list may have no subteam of their own set; others must.
+  const id = (e) => access2.users.find((u) => u.email === e).id, access2 = (await cap('GET', '/api/access')).body;
+  assert.equal((await cap('PATCH', `/api/users/${id('lee@x.org')}`, { role: 'member', subteam: '' })).status, 200);
+  assert.equal((await cap('PATCH', `/api/users/${id('lee@x.org')}`, { role: 'leader', subteam: '' })).status, 400);
+  assert.equal((await cap('PATCH', `/api/users/${id('member@x.org')}`, { role: 'member', subteam: '' })).status, 400);
+  // As a leader, being listed on Strategy too does not give edit rights there.
+  await cap('PATCH', `/api/users/${id('lee@x.org')}`, { role: 'leader', subteam: 'software' });
+  assert.equal((await lee('GET', PATH.replace('software', 'strategy'))).status, 403);
+  // Replacing the link stops the old one, and leaving the list ends access to schedules.
+  await cap('PATCH', `/api/users/${id('lee@x.org')}`, { role: 'member', subteam: '' });
+  const next = (await cap('POST', '/api/signup-link')).body.link;
+  assert.equal((await sign({ email: 'ana@x.org' })).r.status, 404); assert.equal((await sign({ email: 'ana@x.org' }, path(next))).r.status, 200);
+  await cap('DELETE', `/api/people/${user.personId}`);
+  assert.equal((await lee('GET', PATH)).status, 403); assert.equal(await put(lee, day(1), []), 403);
+});
+test('guessing emails on the sign-up link is limited', async (t) => {
+  const { cap, client } = await start(t);
+  const url = '/api' + new URL((await cap('GET', '/api/access')).body.signup).pathname;
+  let last; for (let i = 0; i < 41; i++) last = await client()('POST', url, { email: `g${i}@x.org`, password: PW });
+  assert.equal(last.status, 429);
 });

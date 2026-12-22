@@ -82,7 +82,7 @@ test('matches subteam names, including the misspellings in the brief', () => {
   assert.deepEqual(parseSubteams('Mechanical').unknown, ['Mechanical']);
 });
 test('the set shifts can be written the short way', () => {
-  assert.deepEqual(['8:30-1', '12-4', '4-8'].map((s) => parseAvailability(s)), [[510, 780], [720, 960], [960, 1200]].map((r) => ({ ranges: [r], bad: [], guesses: [] })));
+  assert.deepEqual(['8:30-12', '12-4', '4-8'].map((s) => parseAvailability(s)), [[510, 720], [720, 960], [960, 1200]].map((r) => ({ ranges: [r], bad: [], guesses: [] })));
 });
 test('reads the ways people write dates', () => {
   const today = new Date('2026-12-19T12:00:00Z');
