@@ -22,7 +22,7 @@ Run the tests with `npm test`.
 
 | Role | Access |
 | --- | --- |
-| Captain, Mentor | Everything: all subteams, Students tab, Excel import, invites, roles |
+| Captain, Mentor | Everything: all subteams, Students tab, Excel import, invites, roles. Only mentors can empty the database |
 | Subteam leader | Sets possible times, builds and publishes for their own subteam only |
 | Student | Sees the published schedules of their own subteams, and changes their own availability |
 
@@ -75,6 +75,10 @@ On the free plan the site sleeps after 15 minutes without visitors, and the next
 ## Backups
 
 On the **Access** tab, captains and mentors can download a backup of availability and schedules, and restore it later. Accounts are not included. This is also how to move data from a copy on your own computer to the hosted one. Backups contain students' details, so keep them private.
+
+## Emptying everything
+
+**Empty everything** at the bottom of the **Access** tab deletes every student, all availability and schedules, invites, the sign-up link, and student and subteam leader accounts. Only mentors can use it, and they must enter their password. Captain and mentor accounts are kept. It cannot be undone, so download a backup first.
 
 ## Settings
 
