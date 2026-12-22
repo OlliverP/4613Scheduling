@@ -344,3 +344,22 @@ test('guessing emails on the sign-up link is limited', async (t) => {
   let last; for (let i = 0; i < 41; i++) last = await client()('POST', url, { email: `g${i}@x.org`, password: PW });
   assert.equal(last.status, 429);
 });
+test('emptying everything needs a mentor and their password, and keeps only captains and mentors', async (t) => {
+  const { db, cap, client, invite } = await start(t);
+  const { c: mentor } = await invite('mentor'), { c: leader } = await invite('leader', { subteam: 'software' }), { c: member } = await invite('member', { subteam: 'software' });
+  await cap('POST', '/api/roster', await sheet([HEAD, ['Lee', 'lee@x.org', 'Software and AI', '', 'all day']]));
+  await cap('PUT', PATH, { days: 1, shifts: [{ start: 960, end: 1200, dates: [MON] }] }); await cap('POST', PATH + '/build'); await cap('POST', PATH + '/publish');
+  const old = '/api' + new URL((await cap('GET', '/api/access')).body.signup).pathname;
+  const count = async (table) => (await db.get(`SELECT count(*) n FROM ${table}`)).n;
+  for (const c of [cap, leader, member]) assert.equal((await c('POST', '/api/empty', { password: PW })).status, 403);
+  assert.equal((await client()('POST', '/api/empty', { password: PW })).status, 401);
+  for (const body of [{}, { password: 'wrong' }, { password: null }]) assert.equal((await mentor('POST', '/api/empty', body)).status, 400);
+  assert.deepEqual([await count('people'), await count('weeks'), await count('users')], [1, 1, 4]);
+  assert.equal((await mentor('POST', '/api/empty', { password: PW })).status, 200);
+  for (const table of ['people', 'memberships', 'weeks', 'links', 'settings']) assert.equal(await count(table), 0, table);
+  assert.deepEqual((await cap('GET', '/api/access')).body.users.map((u) => u.role).sort(), ['captain', 'mentor']);
+  for (const c of [leader, member]) assert.equal((await c('GET', PATH)).status, 401);
+  assert.equal((await client()('GET', old)).status, 404);
+  let last; for (let i = 0; i < 6; i++) last = await mentor('POST', '/api/empty', { password: 'wrong' });
+  assert.equal(last.status, 429);
+});
