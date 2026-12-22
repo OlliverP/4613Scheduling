@@ -14,7 +14,7 @@ npm install
 npm start
 ```
 
-The first time it starts, it prints a link. Open it to create the first captain account. After that, everyone joins through invite links made on the **Access** tab.
+The first time it starts, it prints a link. Open it to create the first captain account. After that, students join with the sign-up link on the **Access** tab, and everyone else through invite links made there.
 
 Run the tests with `npm test`.
 
@@ -24,23 +24,27 @@ Run the tests with `npm test`.
 | --- | --- |
 | Captain, Mentor | Everything: all subteams, Students tab, Excel import, invites, roles |
 | Subteam leader | Sets possible times, builds and publishes for their own subteam only |
-| Student | Sees the published schedule for their own subteam only |
+| Student | Sees the published schedules of their own subteams, and changes their own availability |
 
-Leaders and students choose their subteam from a list when they join. Captains and mentors can change anyone's role or subteam later. Being a "Subteam leader" account is separate from being the leader in the spreadsheet, which is only a label on the schedule.
+**Student sign-up link:** one link on the Access tab works for every student and does not expire. They sign up with the email they have on the Students tab, which gives the account their name, subteams and availability. The site does not check that they own that email, so share the link with the team only. Captains and mentors can replace the link, or remove an account the wrong person claimed.
+
+Leaders, and students who join by an invite, choose their subteam from a list when they join. Captains and mentors can change anyone's role or subteam later. Being a "Subteam leader" account is separate from being the leader in the spreadsheet, which is only a label on the schedule.
 
 ## How shifts are chosen
 
-There are three shifts: 8:30am to 1pm, noon to 4pm, and 4pm to 8pm. For each subteam and week you enter the number of days, then choose the possible shifts and the dates each could run. The scheduler then:
+There are three shifts: 8:30am to noon, noon to 4pm, and 4pm to 8pm. For each subteam and week you enter the number of days, then choose the possible shifts and the dates each could run. The scheduler then:
 
-1. Counts who can make each possible shift. They must be free for the whole shift, except that 4pm to 8pm only needs them until 6pm. Anyone leaving early is marked, such as "until 6pm". Everyone counts equally, including the leader.
+1. Counts who can make each possible shift. They must be free for the whole shift, except that being free from 1pm is enough for noon to 4pm. Everyone counts equally, including the leader.
 2. Uses at most one shift per date, up to the number of days.
 3. Picks the combination with the most people attending in total. If that ties, it picks the one that reaches the most different people, then the earliest in the week.
+
+**Delete draft** removes a schedule that has not been published. If an earlier version was published, students keep seeing it.
 
 A time nobody can make is never used. Someone in two subteams is not counted as free while they are booked with the other one, so whichever subteam is built first gets them.
 
 The **Whole team** tab shows every subteam's shifts for the week. **Download PDF** there lists each shift and everyone attending, and marks any subteam that has not been published yet.
 
-To change the shift times, or how long people must stay, edit `SHIFT_TIMES` in `lib/scheduler.js` and the times mentioned in `lib/importer.js` and `public/app.js`.
+To change the shift times, edit `SHIFT_TIMES` in `lib/scheduler.js` and the times mentioned in `lib/importer.js` and `public/app.js`.
 
 ## Excel layout
 
@@ -48,9 +52,9 @@ On the **Import** tab, choose a first date and how many weeks to cover, then dow
 
 Your own sheet works too. It needs Name, Subteam and date columns; Email and Leader are optional, with up to two leaders per subteam. Head each date column with a date, day first: `21/12/2026`, `Mon 21 Dec` or a real Excel date. Days of the week on their own are not accepted.
 
-Cells can say `4pm-8pm`, `8:30-1`, `after 4pm`, `all day`, or several times separated by commas. Blank means not free. People must be free for the whole shift, except that 4pm to 8pm only needs them until 6pm.
+Cells can say `4pm-8pm`, `8:30-12`, `after 4pm`, `all day`, or several times separated by commas. Blank means not free.
 
-Importing replaces the dates in the file and keeps other dates, so each week can be imported on its own. Anyone who is not in the file is removed. Use the **Students** tab to see, edit or remove people without a spreadsheet.
+Importing replaces the dates in the file, including changes students made themselves, and keeps other dates, so each week can be imported on its own. Anyone who is not in the file is removed. Use the **Students** tab to see, edit or remove people without a spreadsheet.
 
 Keep emails consistent between imports, or names if you do not use emails: that is how people are matched.
 
