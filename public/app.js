@@ -3,7 +3,7 @@ const ROLE = { captain: 'Captain', mentor: 'Mentor', leader: 'Subteam leader', m
 const ROLE_HELP = {
   captain: 'Full access to everything.', mentor: 'Full access to everything.',
   leader: 'Sets possible times, builds and publishes for one subteam, which they choose when they join.',
-  member: 'Sees the published schedule for one subteam, which they choose when they join.',
+  member: 'Sees published schedules. For students on the Students tab, use the student sign-up link instead.',
 };
 let me, full, subteams = [];
 
@@ -67,18 +67,18 @@ function linkBox(url, label) {
 }
 
 /* ---------- sign in, join, reset ---------- */
-function authPage(title, intro, fields, button, submit) {
+function authPage(title, intro, fields, button, submit, next = '/') {
   const err = h('p', { class: 'error', role: 'alert' });
   const btn = h('button', { class: 'primary' }, button);
   const form = h('form', { onsubmit: async (e) => {
     e.preventDefault(); err.textContent = ''; btn.disabled = true;
-    try { await submit(Object.fromEntries(new FormData(form))); location.href = '/'; }
+    try { await submit(Object.fromEntries(new FormData(form))); location.href = next; }
     catch (x) { err.textContent = x.message; btn.disabled = false; }
   } }, fields, err, btn);
   $app.replaceChildren(h('div', { class: 'auth' }, h('div', { class: 'panel' }, h('div', { class: 'number' }, '4613'), h('h1', {}, title), intro && h('p', { class: 'soft' }, intro), fields && form)));
 }
 const field = (label, props) => h('label', {}, label, h('input', { required: true, ...props }));
-const signIn = () => authPage('Team scheduler', 'Sign in to see the schedule. New here? Use the invite link a captain or mentor sent you.', [
+const signIn = () => authPage('Team scheduler', 'Sign in to see the schedule. New here? Use the link a captain or mentor sent you.', [
   field('Email', { name: 'email', type: 'email', autocomplete: 'username' }),
   field('Password', { name: 'password', type: 'password', autocomplete: 'current-password' }),
 ], 'Sign in', (v) => api('POST', '/login', v));
@@ -96,6 +96,15 @@ async function linkPage(token) {
   ].filter(Boolean), 'Create account', (v) => api('POST', `/links/${token}`, v));
 }
 
+async function signupPage(token) {
+  try { await api('GET', `/signup/${token}`); } catch (e) { return authPage('This link does not work', e.message, null); }
+  authPage('Create your student account', 'Use the email you gave the team. It links you to your name, subteams and availability.', [
+    field('Email', { name: 'email', type: 'email', autocomplete: 'username' }),
+    field('Password (at least 10 characters)', { name: 'password', type: 'password', autocomplete: 'new-password', minLength: 10 }),
+    h('p', { class: 'small' }, 'Already have an account? ', h('a', { href: '/' }, 'Sign in')),
+  ], 'Create account', (v) => api('POST', `/signup/${token}`, v), '/#mine');
+}
+
 /* ---------- shell ---------- */
 let pointerDown = false, redraw = null;
 addEventListener('pointerdown', () => (pointerDown = true), true);
@@ -106,7 +115,8 @@ for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => 
 
 let week = thisMonday();
 const tabs = () => [
-  ...subteams.filter((s) => full || s.id === me.subteam),
+  ...subteams.filter((s) => full || me.subteams.includes(s.id)),
+  ...(me.personId || me.role === 'member' ? [{ id: 'mine', name: 'My availability' }] : []),
   ...(full ? [null, { id: 'week', name: 'Whole team' }, { id: 'students', name: 'Students' }, { id: 'import', name: 'Import' }, { id: 'access', name: 'Access' }] : []),
 ];
 let routeNo = 0;
@@ -125,7 +135,7 @@ async function route() {
     main);
   document.querySelector('nav [aria-current]').scrollIntoView({ block: 'nearest', inline: 'nearest' });
   try {
-    const page = { week: weekPage, students: studentsPage, import: importPage, access: accessPage }[tab.id] ?? teamPage;
+    const page = { mine: minePage, week: weekPage, students: studentsPage, import: importPage, access: accessPage }[tab.id] ?? teamPage;
     await page(main, tab, () => n === routeNo);
   } catch (e) {
     if (n === routeNo) main.replaceChildren(h('h1', {}, tab.name), h('p', { class: 'error' }, e.message), h('div', {}, h('button', { onclick: route }, 'Try again')));
@@ -158,12 +168,14 @@ async function teamPage(main, tab, current) {
       catch (e) { pending--; toast(e.message); data = await api('GET', url).catch(() => data); if (current()) draw(); }
     });
   };
-  const act = (name, done) => attempt(async () => {
+  const act = (name, done, method = 'POST') => attempt(async () => {
     await queue;
-    data = await api('POST', `${url}/${name}`);
+    data = await api(method, `${url}/${name}`);
     if (!current()) return;
     draw(); toast(done);
   });
+
+  const removeDraft = act('draft', 'Draft deleted', 'DELETE');
 
   function grid() {
     const c = data.criteria;
@@ -179,7 +191,7 @@ async function teamPage(main, tab, current) {
         data.dates.map((d) => {
           const on = s.dates.includes(d);
           const o = on && !pending && data.options.find((x) => x.shiftIndex === i && x.date === d);
-          const picked = on && data.draft?.sessions.some((x) => x.date === d && x.start === s.start && x.end === s.end);
+          const picked = on && (data.draft ?? data.published)?.sessions.some((x) => x.date === d && x.start === s.start && x.end === s.end);
           const away = o && everyone > 0 && !o.attending.length;
           const inner = !on ? 'Not used' : picked ? [h('b', {}, o ? `${o.attending.length} of ${everyone}` : '…'), 'Scheduled']
             : away ? (o.noData ? 'No answers yet' : 'No one free') : [h('b', {}, o ? `${o.attending.length} of ${everyone}` : '…'), 'free'];
@@ -198,7 +210,7 @@ async function teamPage(main, tab, current) {
           h('button', { 'aria-label': 'More days', 'data-key': 'more', disabled: c.days >= 7, onclick: () => { c.days++; save(); } }, '+')))),
       data.copiedFrom && h('p', { class: 'soft small' }, `These times were carried over from the week of ${fmt(data.copiedFrom, { day: 'numeric', month: 'long' })}.`),
       data.adjusted && h('p', { class: 'notice' }, 'This week was set up with custom times. They have been changed to the closest set shifts, so check them before you build.'),
-      h('p', { class: 'soft' }, 'Choose the possible shift times down the side, then select the days each one could run. Numbers show how many people can come. They must be free for the whole shift, except that 4pm – 8pm only needs them until 6pm. The schedule uses the times when the most people can come.'),
+      h('p', { class: 'soft' }, 'Choose the possible shift times down the side, then select the days each one could run. Numbers show how many people can come. They must be free for the whole shift, except that being free from 1pm is enough for 12pm – 4pm. The schedule uses the times when the most people can come.'),
       h('div', { class: 'scroll' }, h('table', { class: 'grid' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Shift times'), data.dates.map((d) => h('th', { scope: 'col' }, fmt(d, { weekday: 'short' }), h('br'), fmt(d, { day: 'numeric', month: 'short' }))))), h('tbody', {}, body))),
       h('div', { class: 'head' },
@@ -208,11 +220,15 @@ async function teamPage(main, tab, current) {
 
   function result() {
     const { draft } = data;
+    if (!draft && data.published) return h('section', { class: 'row' }, h('div', { 'data-wide': '' }, h('h2', {}, 'Schedule'), h('p', { class: 'soft' }, 'Published. Students can see this schedule. Build again to make changes.')),
+      h('div', { class: 'sessions' }, data.published.sessions.map((s) => sessionCard(s))));
     if (!draft) return h('section', { class: 'panel' }, h('h2', {}, 'Schedule'), h('p', { class: 'soft' }, 'Nothing is scheduled for this week yet. Select the possible times above, then build the schedule.'));
     const n = draft.sessions.length;
     return h('section', { class: 'row' }, h('div', { class: 'head', 'data-wide': '' },
-      h('div', {}, h('h2', {}, 'Schedule'), h('p', { class: 'soft' }, data.unpublished ? (data.published ? 'You have changes that students cannot see yet.' : 'Not published yet. Students cannot see it.') : 'Published. Students can see this schedule.')),
-      data.unpublished && h('button', { class: 'primary', disabled: data.stale, onclick: act('publish', 'Schedule published') }, 'Publish to students')),
+      h('div', {}, h('h2', {}, 'Schedule'), h('p', { class: 'soft' }, data.unpublished ? (data.published ? 'You have changes that students cannot see yet. They still see the last published schedule.' : 'Not published yet. Students cannot see it.') : 'Published. Students can see this schedule.')),
+      data.unpublished && h('div', { class: 'row' }, h('button', { onclick: () => {
+        if (confirm(data.published ? 'Delete this draft? Students keep seeing the published schedule.' : 'Delete this draft? The possible times you selected are kept.')) removeDraft();
+      } }, 'Delete draft'), h('button', { class: 'primary', disabled: data.stale, onclick: act('publish', 'Schedule published') }, 'Publish to students'))),
     data.stale && h('p', { class: 'notice' }, 'Possible times, availability or another subteam’s shifts have changed since this was built. Rebuild the schedule to use the latest.'),
     draft.shortBy > 0 && h('p', { class: 'notice' }, `Only ${n} of ${n + draft.shortBy} days could be scheduled, because there are not enough selected days when anyone is free.`),
     h('div', { class: 'sessions' }, draft.sessions.map((s) => sessionCard(s))),
@@ -263,6 +279,52 @@ async function weekPage(main, tab, current) {
         h('tbody', {}, sessions.filter((s) => s.date === d).map((s) => h('tr', {}, h('td', {}, span(s)), h('td', {}, h('a', { href: '#' + s.subteam }, teamName(s.subteam))),
           h('td', {}, `${s.attending.length}: ${names(s.attending)}`), h('td', {}, s.published ? 'Published' : 'Draft'))))))))
       : [h('div', { class: 'panel' }, h('p', {}, 'No subteam has a schedule for this week yet. Open a subteam tab to build one.'))]));
+}
+
+/* ---------- my availability ---------- */
+const merge = (list) => {
+  const out = [];
+  for (const [s, e] of [...list].sort((a, b) => a[0] - b[0])) {
+    if (out.length && s <= out.at(-1)[1]) out.at(-1)[1] = Math.max(out.at(-1)[1], e); else out.push([s, e]);
+  }
+  return out;
+};
+const cut = (list, from, to) => list.flatMap(([s, e]) => [[s, Math.min(e, from)], [Math.max(s, to), e]]).filter(([s, e]) => s < e);
+
+async function minePage(main, tab, current) {
+  const data = await api('GET', '/my/availability');
+  if (!current()) return;
+  if (!data.listed) return main.replaceChildren(h('h1', {}, tab.name), h('div', { class: 'panel' }, h('p', {}, `Your email, ${me.email}, is not on the team list, so there is no availability to show. Ask a captain or mentor to add it on the Students tab.`)));
+  let queue = Promise.resolve();
+  const status = h('p', { class: 'soft', role: 'status' }, 'Changes save as you make them.');
+  const dayRow = (d) => {
+    const box = h('fieldset', { class: 'day' });
+    const locked = d < data.from || d > data.to;
+    const set = (ranges) => {
+      data.dates[d] = ranges; draw(); status.textContent = 'Saving…';
+      const mine = queue = queue.then(async () => {
+        try { await api('PUT', '/my/availability', { date: d, ranges }); if (mine === queue) status.textContent = 'All changes saved.'; }
+        catch (e) { toast(e.message); status.textContent = 'Your last change was not saved.'; data.dates = (await api('GET', '/my/availability').catch(() => data)).dates; if (current()) draw(); }
+      });
+    };
+    const draw = () => {
+      const key = box.contains(document.activeElement) && document.activeElement.dataset.key;
+      const r = data.dates[d], makes = (t) => !!r?.some(([a, b]) => a <= (t.from ?? t.start) && b >= t.end);
+      const tick = (key, label, checked, change) => h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-key': key, checked, disabled: locked, onchange: change }), label);
+      box.replaceChildren(h('legend', {}, fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })),
+        h('div', { class: 'choices' }, data.shiftTimes.map((t) => {
+          const on = makes(t);
+          return tick(String(t.start), span(t), on, () => set(on ? cut(r, t.start, t.end) : merge([...(r ?? []), [t.start, t.end]])));
+        }), tick('none', 'Not free', !!r && !r.length, (e) => { if (e.target.checked) set([]); else e.target.checked = true; })),
+        h('p', { class: 'soft small' }, !r ? (locked ? 'No answer' : 'No answer yet') : r.length ? `Free ${hoursText(r)}${data.shiftTimes.some(makes) ? '' : ', which does not cover a whole shift'}` : 'Not free'));
+      if (key) box.querySelector(`[data-key="${key}"]`)?.focus();
+    };
+    draw();
+    return box;
+  };
+  main.replaceChildren(h('div', { class: 'head' }, h('h1', {}, tab.name), weekPicker()),
+    h('section', { class: 'panel' }, h('p', {}, `${data.name}, tick every shift you can make. Only tick a shift if you are free for all of it.`), status,
+      Array.from({ length: 7 }, (_, i) => dayRow(addDays(week, i)))));
 }
 
 /* ---------- students ---------- */
@@ -319,7 +381,7 @@ function editPerson(p, dates, done) {
   } }, h('h2', { id: 'edit-title' }, `Edit ${p.name}`),
   h('div', { class: 'fields' }, h('label', {}, 'Name', name), h('label', {}, 'Email (optional)', email)),
   h('fieldset', {}, h('legend', {}, 'Subteams'), teams.map(([, box, label]) => h('label', { class: 'check' }, box, label))),
-  h('fieldset', {}, h('legend', {}, `Free in the week of ${fmt(dates[0], { day: 'numeric', month: 'long' })}`), h('p', { class: 'soft small' }, 'Shifts are 8:30am-1pm, noon-4pm and 4pm-8pm. People must be free for the whole shift, except that 4pm-8pm only needs them until 6pm. Write times like 4pm-8pm, with commas between several. “All day” and “after 4pm” work too. Leave a date blank if they are not free. To edit other dates, change the week on the Students tab.'),
+  h('fieldset', {}, h('legend', {}, `Free in the week of ${fmt(dates[0], { day: 'numeric', month: 'long' })}`), h('p', { class: 'soft small' }, 'Shifts are 8:30am-12pm, 12pm-4pm and 4pm-8pm. People must be free for the whole shift, except that being free from 1pm is enough for 12pm-4pm. Write times like 4pm-8pm, with commas between several. “All day” and “after 4pm” work too. Leave a date blank if they are not free. To edit other dates, change the week on the Students tab.'),
     h('div', { class: 'fields' }, days.map(([d, input]) => h('label', {}, shortDay(d), input)))),
   err, h('div', { class: 'row' }, save, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'))));
   document.body.append(dialog);
@@ -347,12 +409,12 @@ async function importPage(main, tab, current) {
   main.replaceChildren(h('h1', {}, 'Import'), h('section', { class: 'panel' }, h('h2', {}, '1. Get a sheet to fill in'),
     h('p', { class: 'soft' }, 'It has a column for each date, and already lists everyone on the Students tab with any hours they have given. You can also use your own sheet with dates as headings.'), sheet),
   h('section', { class: 'panel' }, h('h2', {}, '2. Import it'),
-    h('p', { class: 'soft' }, 'Dates in the file replace what was there before, and other dates are kept. Anyone who is not in the file is removed, so include the whole team. Schedules that are already built stay as they are until you rebuild them.'), form, err), out);
+    h('p', { class: 'soft' }, 'Dates in the file replace what was there before, including changes students made themselves. Download a fresh sheet first to keep those. Other dates are kept. Anyone who is not in the file is removed, so include the whole team. Schedules that are already built stay as they are until you rebuild them.'), form, err), out);
 }
 
 /* ---------- access ---------- */
 async function accessPage(main, tab, current) {
-  const { users, invites, canEmail } = await api('GET', '/access');
+  const { users, invites, canEmail, signup, noEmail } = await api('GET', '/access');
   if (!current()) return;
   const again = () => accessPage(main, tab, current);
   const out = h('div', { role: 'status' });
@@ -399,10 +461,11 @@ async function accessPage(main, tab, current) {
   const userRow = (u) => {
     const r = h('select', { 'aria-label': `Role for ${u.name}` }, options(Object.entries(ROLE), u.role));
     const t = h('select', { 'aria-label': `Subteam for ${u.name}` }, teamOptions(u.subteam));
-    const sync = () => (t.hidden = !['leader', 'member'].includes(r.value));
+    const fromList = () => u.listed && r.value === 'member';
+    const sync = () => { t.hidden = !['leader', 'member'].includes(r.value); t.options[0].text = fromList() ? 'As on the Students tab' : 'Choose a subteam'; };
     const change = async () => {
       sync();
-      if (!t.hidden && !t.value) return t.focus();
+      if (!t.hidden && !t.value && !fromList()) return t.focus();
       try {
         await api('PATCH', `/users/${u.id}`, { role: r.value, subteam: t.value });
         if (u.id === me.id) return location.reload();
@@ -423,7 +486,16 @@ async function accessPage(main, tab, current) {
         toast(`${u.name} removed`); again();
       }) }, 'Remove')));
   };
-  main.replaceChildren(h('h1', {}, 'Access'), h('section', { class: 'panel' }, h('h2', {}, 'Invite someone'), form, help, err), out, inviteBox,
+  const signupBox = h('section', { class: 'panel' }, h('h2', {}, 'Student sign-up link'),
+    h('p', { class: 'soft' }, 'Send this one link to every student. They sign up with the email on the Students tab, then see their subteams’ schedules and change their own availability. It keeps working until you replace it.'),
+    linkBox(signup, 'Student sign-up link'),
+    noEmail.length > 0 && h('p', { class: 'notice' }, `${noEmail.length} ${noEmail.length === 1 ? 'person has' : 'people have'} no email on the list, so they cannot sign up yet: ${noEmail.join(', ')}. `, h('a', { href: '#students' }, 'Add emails on the Students tab')),
+    h('p', { class: 'soft small' }, 'The site does not check that someone owns the email they type, so only share this with the team. If the wrong person claims an account, remove it below and the student can sign up again.'),
+    h('div', {}, h('button', { onclick: attempt(async () => {
+      if (!confirm('Replace the sign-up link? The current one stops working. Accounts already created are kept.')) return;
+      await api('POST', '/signup-link'); toast('New sign-up link ready'); await again();
+    }) }, 'Replace link')));
+  main.replaceChildren(h('h1', {}, 'Access'), signupBox, h('section', { class: 'panel' }, h('h2', {}, 'Invite someone'), form, help, err), out, inviteBox,
     h('section', { class: 'panel' }, h('h2', {}, 'People with access'), h('div', { class: 'scroll' }, h('table', { class: 'list wide' },
       h('thead', {}, h('tr', {}, ['Person', 'Role', ''].map((t) => h('th', { scope: 'col' }, t)))), h('tbody', {}, users.map(userRow))))), backup);
 }
@@ -433,7 +505,9 @@ try {
   const info = await api('GET', '/me');
   subteams = info.subteams;
   const link = location.pathname.match(/^\/(?:join|reset)\/([\w-]+)$/);
-  if (link) await linkPage(link[1]);
+  const signup = location.pathname.match(/^\/signup\/([\w-]+)$/);
+  if (signup) await signupPage(signup[1]);
+  else if (link) await linkPage(link[1]);
   else if (!info.user) signIn();
   else { me = info.user; full = info.full; addEventListener('hashchange', route); await route(); }
 } catch (e) { authPage('The scheduler did not load', e.message, null); }

@@ -113,3 +113,10 @@ legend { padding: 0; margin-bottom: .6rem; font-weight: 700; }
 .fields { display: grid; gap: .75rem 1rem; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
 .check { display: flex; align-items: center; gap: .6rem; font-weight: 400; font-size: 1rem; min-height: 32px; }
 .check input { width: 20px; height: 20px; min-height: 0; accent-color: var(--red); }
+.day { border-top: 1px solid var(--line); padding-top: 1rem; }
+.day legend { float: left; margin: 0; }
+.day legend + * { clear: both; }
+.choices { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+.choices .check { min-height: 44px; padding: .3rem .75rem; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.choices .check:has(input:checked) { background: var(--fill); font-weight: 650; }
+.choices .check:has(input:disabled) { opacity: .55; cursor: default; }
