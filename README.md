@@ -40,7 +40,9 @@ There are three shifts: 8:30am to noon, noon to 4pm, and 4pm to 8pm. For each su
 
 **Delete draft** removes a schedule that has not been published. If an earlier version was published, students keep seeing it.
 
-A time nobody can make is never used. Someone in two subteams is not counted as free while they are booked with the other one, so whichever subteam is built first gets them.
+Select **Require** under a possible time to make sure that shift is always in the schedule. Required shifts go in first, and the remaining days are filled as above. Two shifts on the same date can both be required, and a required shift stays in even if nobody is free, with a warning.
+
+Apart from required shifts, a time nobody can make is never used. Someone in two subteams is not counted as free while they are booked with the other one, so whichever subteam is built first gets them.
 
 The **Whole team** tab shows every subteam's shifts for the week. **Download PDF** there lists each shift and everyone attending, and marks any subteam that has not been published yet.
 
