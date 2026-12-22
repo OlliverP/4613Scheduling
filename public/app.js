@@ -148,7 +148,7 @@ const weekPicker = () => h('div', { class: 'row' },
 
 const sessionCard = (s, extra) => h('article', { class: 'session' },
   h('div', {}, extra, h('h3', {}, fmt(s.date, { weekday: 'long', day: 'numeric', month: 'long' })), h('div', { class: 'time' }, span(s))),
-  h('p', {}, h('strong', {}, `Attending (${s.attending.length}): `), names(s.attending)),
+  h('p', {}, h('strong', {}, `Attending (${s.attending.length}): `), names(s.attending) || 'no one is free'),
   s.absent?.length ? h('p', { class: 'soft small' }, `Not free: ${names(s.absent)}`) : null);
 
 /* ---------- subteam tab ---------- */
@@ -177,6 +177,14 @@ async function teamPage(main, tab, current) {
 
   const removeDraft = act('draft', 'Draft deleted', 'DELETE');
 
+  const requiredDays = (c) => new Set(c.shifts.flatMap((s) => s.required ?? [])).size;
+  const toggleRequired = (s, d) => {
+    const c = data.criteria, now = s.required ?? [];
+    s.required = now.includes(d) ? now.filter((x) => x !== d) : [...now, d];
+    if (requiredDays(c) > c.days) { c.days = requiredDays(c); toast(`Number of days raised to ${c.days} to fit the required shifts`); }
+    save();
+  };
+
   function grid() {
     const c = data.criteria;
     const everyone = data.people.length;
@@ -191,26 +199,28 @@ async function teamPage(main, tab, current) {
         data.dates.map((d) => {
           const on = s.dates.includes(d);
           const o = on && !pending && data.options.find((x) => x.shiftIndex === i && x.date === d);
+          const must = on && !!s.required?.includes(d);
           const picked = on && (data.draft ?? data.published)?.sessions.some((x) => x.date === d && x.start === s.start && x.end === s.end);
           const away = o && everyone > 0 && !o.attending.length;
           const inner = !on ? 'Not used' : picked ? [h('b', {}, o ? `${o.attending.length} of ${everyone}` : '…'), 'Scheduled']
             : away ? (o.noData ? 'No answers yet' : 'No one free') : [h('b', {}, o ? `${o.attending.length} of ${everyone}` : '…'), 'free'];
-          return h('td', {}, h('button', {
+          return h('td', {}, h('div', { class: 'slot' }, h('button', {
             class: `cell${on ? ' on' : ''}${picked ? ' picked' : away ? ' away' : ''}`, 'aria-pressed': String(on), 'data-key': `c${i}${d}`,
-            'aria-label': `${shortDay(d)}, ${span(s)}: ${!on ? 'not used' : picked ? 'scheduled' : away ? `possible, ${o.noData ? 'no availability entered' : 'no one free'}` : `possible${o ? `, ${o.attending.length} of ${everyone} free` : ''}`}`,
-            onclick: () => { s.dates = on ? s.dates.filter((x) => x !== d) : [...s.dates, d]; save(); },
-          }, inner));
+            'aria-label': `${shortDay(d)}, ${span(s)}: ${!on ? 'not used' : picked ? 'scheduled' : away ? `possible, ${o.noData ? 'no availability entered' : 'no one free'}` : `possible${o ? `, ${o.attending.length} of ${everyone} free` : ''}`}${must ? ', required' : ''}`,
+            onclick: () => { if (on && s.required) s.required = s.required.filter((x) => x !== d); s.dates = on ? s.dates.filter((x) => x !== d) : [...s.dates, d]; save(); },
+          }, inner),
+          on && h('button', { class: 'must', 'aria-pressed': String(must), 'data-key': `r${i}${d}`, 'aria-label': `Require ${shortDay(d)}, ${span(s)}`, onclick: () => toggleRequired(s, d) }, must ? '✓ Required' : 'Require')));
         }));
     });
     return h('section', { class: 'panel' },
       h('div', { class: 'head' }, h('h2', {}, 'Possible times'),
         h('div', { class: 'row' }, h('span', {}, 'Number of days'), h('div', { class: 'stepper' },
-          h('button', { 'aria-label': 'Fewer days', 'data-key': 'less', disabled: c.days <= 1, onclick: () => { c.days--; save(); } }, '−'),
+          h('button', { 'aria-label': 'Fewer days', 'data-key': 'less', disabled: c.days <= Math.max(1, requiredDays(c)), onclick: () => { c.days--; save(); } }, '−'),
           h('output', {}, c.days),
           h('button', { 'aria-label': 'More days', 'data-key': 'more', disabled: c.days >= 7, onclick: () => { c.days++; save(); } }, '+')))),
       data.copiedFrom && h('p', { class: 'soft small' }, `These times were carried over from the week of ${fmt(data.copiedFrom, { day: 'numeric', month: 'long' })}.`),
       data.adjusted && h('p', { class: 'notice' }, 'This week was set up with custom times. They have been changed to the closest set shifts, so check them before you build.'),
-      h('p', { class: 'soft' }, 'Choose the possible shift times down the side, then select the days each one could run. Numbers show how many people can come. They must be free for the whole shift, except that being free from 1pm is enough for 12pm – 4pm. The schedule uses the times when the most people can come.'),
+      h('p', { class: 'soft' }, 'Choose the possible shift times down the side, then select the days each one could run. Numbers show how many people can come. They must be free for the whole shift, except that being free from 1pm is enough for 12pm – 4pm. The schedule uses the times when the most people can come. Select Require under a time to make sure that shift is always included.'),
       h('div', { class: 'scroll' }, h('table', { class: 'grid' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Shift times'), data.dates.map((d) => h('th', { scope: 'col' }, fmt(d, { weekday: 'short' }), h('br'), fmt(d, { day: 'numeric', month: 'short' }))))), h('tbody', {}, body))),
       h('div', { class: 'head' },
@@ -223,7 +233,7 @@ async function teamPage(main, tab, current) {
     if (!draft && data.published) return h('section', { class: 'row' }, h('div', { 'data-wide': '' }, h('h2', {}, 'Schedule'), h('p', { class: 'soft' }, 'Published. Students can see this schedule. Build again to make changes.')),
       h('div', { class: 'sessions' }, data.published.sessions.map((s) => sessionCard(s))));
     if (!draft) return h('section', { class: 'panel' }, h('h2', {}, 'Schedule'), h('p', { class: 'soft' }, 'Nothing is scheduled for this week yet. Select the possible times above, then build the schedule.'));
-    const n = draft.sessions.length;
+    const n = new Set(draft.sessions.map((s) => s.date)).size;
     return h('section', { class: 'row' }, h('div', { class: 'head', 'data-wide': '' },
       h('div', {}, h('h2', {}, 'Schedule'), h('p', { class: 'soft' }, data.unpublished ? (data.published ? 'You have changes that students cannot see yet. They still see the last published schedule.' : 'Not published yet. Students cannot see it.') : 'Published. Students can see this schedule.')),
       data.unpublished && h('div', { class: 'row' }, h('button', { onclick: () => {
@@ -231,6 +241,7 @@ async function teamPage(main, tab, current) {
       } }, 'Delete draft'), h('button', { class: 'primary', disabled: data.stale, onclick: act('publish', 'Schedule published') }, 'Publish to students'))),
     data.stale && h('p', { class: 'notice' }, 'Possible times, availability or another subteam’s shifts have changed since this was built. Rebuild the schedule to use the latest.'),
     draft.shortBy > 0 && h('p', { class: 'notice' }, `Only ${n} of ${n + draft.shortBy} days could be scheduled, because there are not enough selected days when anyone is free.`),
+    draft.sessions.some((s) => !s.attending.length) && h('p', { class: 'notice' }, `No one is free for a required shift: ${draft.sessions.filter((s) => !s.attending.length).map((s) => `${shortDay(s.date)}, ${span(s)}`).join('; ')}.`),
     h('div', { class: 'sessions' }, draft.sessions.map((s) => sessionCard(s))),
     draft.missed.length > 0 && h('p', { class: 'notice' }, `Not free for any scheduled shift: ${names(draft.missed)}.`));
   }
@@ -277,7 +288,7 @@ async function weekPage(main, tab, current) {
       h('div', { class: 'scroll' }, h('table', { class: 'list wide' },
         h('thead', {}, h('tr', {}, ['Time', 'Subteam', 'Attending', 'Status'].map((t) => h('th', { scope: 'col' }, t)))),
         h('tbody', {}, sessions.filter((s) => s.date === d).map((s) => h('tr', {}, h('td', {}, span(s)), h('td', {}, h('a', { href: '#' + s.subteam }, teamName(s.subteam))),
-          h('td', {}, `${s.attending.length}: ${names(s.attending)}`), h('td', {}, s.published ? 'Published' : 'Draft'))))))))
+          h('td', {}, `${s.attending.length}: ${names(s.attending) || 'no one is free'}`), h('td', {}, s.published ? 'Published' : 'Draft'))))))))
       : [h('div', { class: 'panel' }, h('p', {}, 'No subteam has a schedule for this week yet. Open a subteam tab to build one.'))]));
 }
 

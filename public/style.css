@@ -120,3 +120,7 @@ legend { padding: 0; margin-bottom: .6rem; font-weight: 700; }
 .choices .check { min-height: 44px; padding: .3rem .75rem; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
 .choices .check:has(input:checked) { background: var(--fill); font-weight: 650; }
 .choices .check:has(input:disabled) { opacity: .55; cursor: default; }
+.slot { display: flex; flex-direction: column; gap: 3px; height: 100%; }
+.slot .cell { flex: 1; height: auto; }
+.must { min-height: 30px; padding: 0 .2rem; font-size: .8125rem; font-weight: 500; color: var(--soft); white-space: nowrap; }
+.must[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--page); font-weight: 650; }
