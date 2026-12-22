@@ -363,3 +363,21 @@ test('emptying everything needs a mentor and their password, and keeps only capt
   let last; for (let i = 0; i < 6; i++) last = await mentor('POST', '/api/empty', { password: 'wrong' });
   assert.equal(last.status, 429);
 });
+test('required shifts: saved, carried to next week, in the PDF and backup, and limited by the number of days', async (t) => {
+  const { cap } = await start(t);
+  await cap('POST', '/api/roster', await sheet([HEAD, ['Lee', '', 'Software and AI', '', '', 'all day', 'all day']]));
+  const c = (days, required) => ({ days, shifts: [{ start: 960, end: 1200, dates: [MON, TUE, '2026-12-23'], required }] });
+  assert.equal((await cap('PUT', PATH, c(1, [MON, TUE]))).status, 400);
+  // Only possible dates can be required, and nothing is stored when none are.
+  assert.equal((await cap('PUT', PATH, c(1, ['2026-12-26', 'x']))).body.criteria.shifts[0].required, undefined);
+  await cap('PUT', PATH, c(1, [])); await cap('POST', PATH + '/build');
+  assert.equal((await cap('GET', PATH)).body.draft.sessions[0].date, TUE);
+  assert.equal((await cap('PUT', PATH, c(1, [MON]))).body.stale, true);
+  let v = (await cap('POST', PATH + '/build')).body;
+  assert.deepEqual([v.stale, v.draft.shortBy, v.draft.sessions.map((s) => [s.date, s.attending.length])], [false, 0, [[MON, 0]]]);
+  assert.equal((await cap('POST', PATH + '/publish')).status, 200);
+  assert.equal((await cap('GET', `/api/week/${MON}/pdf`)).status, 200);
+  assert.deepEqual((await cap('GET', PATH.replace(MON, '2026-12-28'))).body.criteria.shifts[0].required, ['2026-12-28']);
+  assert.equal((await cap('POST', '/api/restore', Buffer.from(JSON.stringify((await cap('GET', '/api/backup')).body)))).status, 200);
+  v = (await cap('GET', PATH)).body; assert.deepEqual([v.criteria.shifts[0].required, v.stale], [[MON], false]);
+});

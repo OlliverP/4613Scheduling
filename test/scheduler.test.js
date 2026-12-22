@@ -94,3 +94,34 @@ test('reads the ways people write dates', () => {
 test('hours survive being written out and read back', () => {
   for (const r of [[[0, 1440]], [[930, 1080], [1140, 1440]], [[0, 300]], [[540, 720]], [[725, 800]], []]) assert.deepEqual(parseAvailability(formatAvailability(r)).ranges, r);
 });
+test('required shifts always go in, and the other days are filled around them', () => {
+  const all = [MON, TUE, WED], day = (d, ...r) => [d, r];
+  const people = [1, 2, 3].map((i) => p(i, { dates: Object.fromEntries([day(MON, ...(i === 1 ? [[510, 1200]] : [])), day(TUE, [510, 1200]), day(WED, ...(i < 3 ? [[510, 1200]] : []))]) }));
+  const run = (days, required, second) => buildSchedule(people, { days, shifts: [{ start: 960, end: 1200, dates: all, required }, { start: 510, end: 720, dates: all, required: second }] });
+  const got = (r) => r.sessions.map((s) => [s.date, s.start, s.attending.length]);
+  assert.deepEqual(got(run(1, [MON])), [[MON, 960, 1]]);
+  assert.deepEqual(got(run(2, [MON])), [[MON, 960, 1], [TUE, 510, 3]]);
+  const both = run(2, [WED], [WED]); // two on one date count as one day
+  assert.deepEqual(got(both), [[TUE, 510, 3], [WED, 510, 2], [WED, 960, 2]]); assert.equal(both.shortBy, 0);
+  const none = buildSchedule([p(1, free('tue'))], { days: 2, shifts: [{ start: 930, end: 1080, dates: [MON, TUE], required: [MON] }] });
+  assert.deepEqual(got(none), [[MON, 930, 0], [TUE, 930, 1]]); assert.deepEqual(none.missed, []);
+});
+test('required shifts match brute force on random inputs', () => {
+  let seed = 11; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const all = [0, 1, 2, 3, 4].map((i) => `2026-12-${21 + i}`);
+  for (let n = 0; n < 150; n++) {
+    const people = Array.from({ length: 5 }, (_, i) => p(i + 1, { dates: Object.fromEntries(all.map((k) => [k, [[[900, 1080]], [[900, 1000]], [[1000, 1080]], []][Math.floor(rnd() * 4)]])) }));
+    const some = () => all.filter(() => rnd() < 0.2), a = some(), b = some(), fixed = new Set([...a, ...b]).size, days = Math.max(1, fixed, Math.ceil(rnd() * 4));
+    const r = buildSchedule(people, { days, shifts: [{ start: 900, end: 1000, dates: all, required: a }, { start: 1000, end: 1080, dates: all, required: b }] });
+    const score = (set) => [new Set(set.map((s) => s.date)).size, set.reduce((x, s) => x + s.attending.length, 0), new Set(set.flatMap((s) => s.attending)).size];
+    const must = r.options.filter((o) => o.required), rest = r.options.filter((o) => o.attending.length && !must.some((m) => m.date === o.date));
+    assert.equal(must.length, a.length + b.length); assert.ok(must.every((m) => r.sessions.includes(m)));
+    let best = [-1, 0, 0];
+    for (let m = 0; m < 2 ** rest.length; m++) {
+      const set = rest.filter((_, i) => m >> i & 1);
+      if (set.length + fixed > days || new Set(set.map((s) => s.date)).size !== set.length) continue;
+      const sc = score([...must, ...set]), d = sc.map((x, i) => x - best[i]).find((x) => x); if (d > 0) best = sc;
+    }
+    assert.deepEqual(score(r.sessions), best);
+  }
+});
