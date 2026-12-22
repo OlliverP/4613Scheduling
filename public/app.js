@@ -458,6 +458,9 @@ async function accessPage(main, tab, current) {
       try { const r = await api('POST', '/restore', backupFile.files[0]); e.target.reset(); toast(`Backup restored: ${r.people} people and ${r.weeks} subteam weeks`); }
       catch (x) { restoreErr.textContent = x.message; }
     } }, h('label', {}, 'Backup file (.json)', backupFile), h('button', {}, 'Restore backup')), restoreErr);
+  const emptyBox = me.role === 'mentor' && h('section', { class: 'panel' }, h('h2', {}, 'Empty everything'),
+    h('p', { class: 'soft' }, 'Deletes every student, all availability, every schedule, all invites and the sign-up link, plus student and subteam leader accounts. Only captain and mentor accounts are kept.'),
+    h('div', {}, h('button', { class: 'plain', onclick: () => emptyDialog(again) }, 'Empty everything…')));
   const userRow = (u) => {
     const r = h('select', { 'aria-label': `Role for ${u.name}` }, options(Object.entries(ROLE), u.role));
     const t = h('select', { 'aria-label': `Subteam for ${u.name}` }, teamOptions(u.subteam));
@@ -497,7 +500,25 @@ async function accessPage(main, tab, current) {
     }) }, 'Replace link')));
   main.replaceChildren(h('h1', {}, 'Access'), signupBox, h('section', { class: 'panel' }, h('h2', {}, 'Invite someone'), form, help, err), out, inviteBox,
     h('section', { class: 'panel' }, h('h2', {}, 'People with access'), h('div', { class: 'scroll' }, h('table', { class: 'list wide' },
-      h('thead', {}, h('tr', {}, ['Person', 'Role', ''].map((t) => h('th', { scope: 'col' }, t)))), h('tbody', {}, users.map(userRow))))), backup);
+      h('thead', {}, h('tr', {}, ['Person', 'Role', ''].map((t) => h('th', { scope: 'col' }, t)))), h('tbody', {}, users.map(userRow))))), backup, emptyBox || '');
+}
+
+function emptyDialog(done) {
+  const err = h('p', { class: 'error', role: 'alert' });
+  const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const go = h('button', { class: 'primary' }, 'Delete everything');
+  const dialog = h('dialog', { 'aria-labelledby': 'empty-title', onclose: () => dialog.remove() }, h('form', { onsubmit: async (e) => {
+    e.preventDefault(); err.textContent = ''; go.disabled = true;
+    try { await api('POST', '/empty', { password: pw.value }); dialog.close(); toast('Everything has been deleted'); await done(); }
+    catch (x) { if (dialog.open) err.textContent = x.message; else toast(x.message); go.disabled = false; }
+  } }, h('h2', { id: 'empty-title' }, 'Delete everything?'),
+  h('p', {}, 'This cannot be undone. Download a backup first if you might want the availability or schedules back. Deleted accounts are not in the backup.'),
+  h('div', {}, h('a', { class: 'button', href: '/api/backup' }, 'Download backup')),
+  h('label', {}, 'Your password', pw), err,
+  h('div', { class: 'row' }, go, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'))));
+  document.body.append(dialog);
+  dialog.showModal();
+  pw.focus();
 }
 
 /* ---------- start ---------- */
